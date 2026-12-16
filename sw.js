@@ -1,6 +1,6 @@
 // Mand service worker: the app opens offline (the list itself is kept in localStorage).
 // Shares nikhilkunnath.online with Morsel and Qorvexa, so it only ever touches caches named mand-*.
-const CACHE = 'mand-v3';
+const CACHE = 'mand-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'vendor/qrcode.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png'];
 

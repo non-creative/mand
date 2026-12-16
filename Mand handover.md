@@ -2,7 +2,14 @@
 
 **What it is:** a shopping-list PWA (“mand” = basket). Mise sends a recipe's shopping list to it; in the supermarket the list is grouped in the store's walking order, and ticking an item removes it from the database (with Undo). Works away from home and offline.
 
-Version **1.2** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+Version **1.3** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+
+## What's new in 1.3
+- **Repeats merged:** the same item from several recipes shows as one line (“onion · from 2 recipes”). Names are matched loosely (case, plurals). Amounts add up when the unit matches; otherwise they're shown side by side (“1 head + 3 cloves”). `mergeItems()`. Ticking the line removes every row behind it.
+- **Count per aisle** in each heading.
+- **Swipe an item left → Edit** (also right-click/long-press on desktop). It edits the name, amount, unit and aisle. It's saved with `PATCH mand_items?id=eq.…` (queued offline as op `upd`; the existing RLS update grant covers it, so no SQL change is needed). Editing a merged line saves it as one row and deletes the others.
+- **Mini timer** at the top of every screen while a cook-mode timer runs, the same as Mise 1.5. The cook screen matches Mise: a fixed ingredient strip, a one-tap timer in the top bar, Before you start, and iPad landscape columns.
+- The offline queue now flushes one op at a time (no double sends). Service-worker cache is `mand-v4`.
 
 ## What's new in 1.2 — stores
 - Each aisle heading shows **where it usually is** in that chain (entrance, bakery at the door, chilled back wall, chest freezers, by the tills…) — `ZONES` in `app.js`. These are general layouts, not store maps.
@@ -59,5 +66,4 @@ Bump `CACHE` in `sw.js` (`mand-v1` → `mand-v2`) when the app shell changes.
 `id uuid, list_key text, name, name_nl, qty numeric, unit, aisle (one of Mise's 15 aisles), recipe (titles joined with " · "), estimated bool, added_at`.
 
 ## Ideas
-- Real-time updates between two phones shopping together (needs Supabase Realtime with a broadcast channel per list key).
 - Per-branch layouts (“AH Jodenbreestraat”).

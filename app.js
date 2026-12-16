@@ -129,17 +129,21 @@ const Q = {
   save: q => setPref('queue', q),
   push(op) { const q = Q.load(); q.push(op); Q.save(q); },
   async flush() {
+    if (Q.busy) return (Q.again = true, Q.busy);   // one flush at a time, so an op is never sent twice
     let q = Q.load(); if (!q.length || !navigator.onLine) return;
-    while (q.length) {
+    let done; Q.busy = new Promise(r => done = r);
+    try { while (q.length) {
       const op = q[0];
       try {
         if (op.t === 'del') await db('DELETE', `mand_items?id=eq.${encodeURIComponent(op.id)}`);
         if (op.t === 'add') await db('POST', 'mand_items', { ...op.item, list_key: cfg().k });
         if (op.t === 'rdel') await db('DELETE', `mand_recipes?mise_id=eq.${encodeURIComponent(op.id)}`);
+        if (op.t === 'upd') await db('PATCH', `mand_items?id=eq.${encodeURIComponent(op.id)}`, op.patch);
         Live.ping();
       } catch (e) { if (!navigator.onLine || /Failed to fetch|NetworkError|Load failed/.test(e.message)) return; }   // keep for later
       q = Q.load(); q.shift(); Q.save(q);
-    }
+    } } finally { Q.busy = null; done(); }
+    if (Q.again) { Q.again = false; return Q.flush(); }
   },
 };
 
@@ -308,11 +312,11 @@ function bindHeader() {
 function render() {
   if (view() !== 'list') return;
   const sid = store(), order = orderFor(sid), dutch = nl(), byRecipe = pref('group', 'aisle') === 'recipe', shop = document.body.classList.contains('shopmode');
-  const items = S.items.filter(i => !S.pending.has(i.id));
+  const items = mergeItems(S.items.filter(i => !S.pending.has(i.id)));
   let groups;
   if (byRecipe) {
     const map = new Map();
-    for (const i of items) { const k = (i.recipe || '').split(' · ')[0] || 'Added by you'; if (!map.has(k)) map.set(k, []); map.get(k).push(i); }
+    for (const i of items) { const k = i.recipes[0] || 'Added by you'; if (!map.has(k)) map.set(k, []); map.get(k).push(i); }
     for (const l of map.values()) l.sort((a, b) => order.indexOf(a.aisle) - order.indexOf(b.aisle));
     groups = [...map].sort(([a], [b]) => (a === 'Added by you') - (b === 'Added by you')).map(([k, l]) => [k, k, l]);
   } else {
@@ -322,10 +326,13 @@ function render() {
   const learned = pref('learned.' + sid, 0) > 0;
   const add = document.getElementById('addname');
   const keepAdd = add && document.activeElement === add ? add.value : null;
-  const row = i => { const amt = amount(i); const main = dutch && i.name_nl ? i.name_nl : i.name;
-    const sub = [dutch && i.name_nl && i.name_nl.toLowerCase() !== i.name.toLowerCase() ? i.name : '', byRecipe ? '' : i.recipe].filter(Boolean).join(' · ');
-    return `<li data-id="${esc(i.id)}" role="checkbox" aria-checked="false" tabindex="0"><span class="tick"></span>
-      <div class="grow"><div class="name">${amt ? `<b>${i.estimated ? '≈ ' : ''}${esc(amt)}</b> ` : ''}${esc(main)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div></li>`; };
+  const row = i => { const amt = i.parts.map(p => amount(p)).filter(Boolean).join(' + '); const main = dutch && i.name_nl ? i.name_nl : i.name;
+    const from = i.recipes.length > 1 ? `from ${i.recipes.length} recipes` : byRecipe ? '' : i.recipes[0] || '';
+    const sub = [dutch && i.name_nl && i.name_nl.toLowerCase() !== i.name.toLowerCase() ? i.name : '', from].filter(Boolean).join(' · ');
+    return `<li data-ids="${esc(i.ids.join(','))}" role="checkbox" aria-checked="false" tabindex="0">
+      <button class="row-edit" data-edit="${esc(i.ids.join(','))}" tabindex="-1">Edit</button>
+      <div class="row-in"><span class="tick"></span>
+      <div class="grow"><div class="name">${amt ? `<b>${i.estimated ? '≈ ' : ''}${esc(amt)}</b> ` : ''}${esc(main)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div></div></li>`; };
   $app.innerHTML = `${header('list')}
     <div class="summary">
       <div class="sum-l"><div><span class="count">${items.length}</span> ${items.length === 1 ? 'thing' : 'things'} to buy</div>
@@ -336,7 +343,7 @@ function render() {
     </div>
     ${groups.length ? groups.map(([key, label, l], gi) => `
       <section class="aisle">
-        <h2>${byRecipe ? '' : `<span class="n">${gi + 1}</span>`}<span class="al">${esc(label)}</span>${!byRecipe && ZONES[sid]?.[key] && !learned ? `<span class="zone">${esc(ZONES[sid][key])}</span>` : ''}</h2>
+        <h2>${byRecipe ? '' : `<span class="n">${gi + 1}</span>`}<span class="al">${esc(label)}</span><span class="cnt">${l.length}</span>${!byRecipe && ZONES[sid]?.[key] && !learned ? `<span class="zone">${esc(ZONES[sid][key])}</span>` : ''}</h2>
         ${!byRecipe && SPARSE[sid]?.includes(key) ? `<p class="sparse">${esc(STORES[sid].name)} often doesn't stock these — AH, Jumbo or a toko will.</p>` : ''}
         <ul>${l.map(row).join('')}</ul>
       </section>`).join('')
@@ -363,7 +370,15 @@ function render() {
   $app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { setPref('group', b.dataset.g); render(); });
   document.getElementById('shop')?.addEventListener('click', toggleShop);
   $app.querySelectorAll('.aisle li').forEach(li => {
-    li.onclick = () => tick(li); li.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); tick(li); } };
+    li.onclick = e => {
+      if (e.target.closest('[data-edit]')) return editItem(li.dataset.ids.split(','));
+      if (li._swiped) { li._swiped = false; return; }
+      if (li.classList.contains('open')) return li.classList.remove('open');
+      tick(li);
+    };
+    li.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); tick(li); } };
+    li.oncontextmenu = e => { e.preventDefault(); editItem(li.dataset.ids.split(',')); };
+    swipeRow(li);
   });
   $app.querySelectorAll('[data-b]').forEach(li => li.onclick = () => putBack(+li.dataset.b));
 }
@@ -383,6 +398,77 @@ async function toggleShop() {
   render();
 }
 
+/* Same thing from several recipes → one line (“from 2 recipes”); amounts add up when the unit matches. */
+const normName = s => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ').replace(/(es|s)$/, '');
+function mergeItems(items) {
+  const map = new Map();
+  for (const i of items) {
+    const k = normName(i.name);
+    let m = map.get(k);
+    if (!m) { m = { ...i, ids: [], parts: [], recipes: [] }; map.set(k, m); }
+    m.ids.push(i.id);
+    m.estimated = m.estimated || i.estimated;
+    const same = m.parts.find(p => (p.unit || '') === (i.unit || '') && p.qty != null && i.qty != null);
+    if (same) same.qty = +same.qty + +i.qty;
+    else if (i.qty != null || !m.parts.length) m.parts.push({ qty: i.qty, unit: i.unit || '' });
+    for (const r of (i.recipe || '').split(' · ').filter(Boolean)) if (!m.recipes.includes(r)) m.recipes.push(r);
+  }
+  return [...map.values()];
+}
+
+/* Swipe an item left to reveal Edit. */
+function swipeRow(li) {
+  const inner = li.querySelector('.row-in');
+  let x0 = null, y0 = null, dx = 0, horiz = null;
+  li.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; horiz = null; inner.style.transition = 'none'; }, { passive: true });
+  li.addEventListener('touchmove', e => {
+    if (x0 == null) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (horiz === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) horiz = Math.abs(mx) > Math.abs(my);
+    if (!horiz) return;
+    dx = Math.max(-110, Math.min(0, mx + (li.classList.contains('open') ? -88 : 0)));
+    inner.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  li.addEventListener('touchend', () => {
+    inner.style.transition = ''; inner.style.transform = '';
+    if (horiz) { li._swiped = true; $app.querySelectorAll('.aisle li.open').forEach(o => o !== li && o.classList.remove('open')); li.classList.toggle('open', dx < -44); }
+    x0 = null;
+  });
+}
+
+const UNITS = ['', 'g', 'kg', 'ml', 'l', 'tsp', 'tbsp', 'piece', 'bunch', 'head', 'clove', 'can', 'pack', 'slice'];
+function editItem(ids) {
+  const list = ids.map(id => S.items.find(i => i.id === id)).filter(Boolean); if (!list.length) return;
+  const m = mergeItems(list)[0], p = m.parts.length === 1 ? m.parts[0] : { qty: null, unit: '' };
+  sheet('Edit', `
+    <label class="fld"><span>Name</span><input id="e-name" value="${esc(m.name)}" maxlength="160"></label>
+    <div class="fld-row">
+      <label class="fld"><span>Amount</span><input id="e-qty" inputmode="decimal" value="${p.qty != null ? esc(String(+(+p.qty).toFixed(2))) : ''}" placeholder="—"></label>
+      <label class="fld"><span>Unit</span><select id="e-unit">${UNITS.map(u => `<option value="${u}" ${u === (p.unit || '') ? 'selected' : ''}>${u || '—'}</option>`).join('')}</select></label>
+    </div>
+    <label class="fld"><span>Aisle</span><select id="e-aisle">${AISLES.map(a => `<option value="${esc(a)}" ${a === m.aisle ? 'selected' : ''}>${esc(nl() ? NL[a] : a)}</option>`).join('')}</select></label>
+    ${list.length > 1 ? `<p class="muted small">Saving makes these ${list.length} lines one.</p>` : ''}
+    <div class="row"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="e-save">Save</button></div>`, (w, close) => {
+    w.querySelector('#e-qty').focus();
+    w.querySelector('#e-save').onclick = () => {
+      const name = w.querySelector('#e-name').value.trim().slice(0, 160) || m.name;
+      const q = parseFloat(w.querySelector('#e-qty').value.replace(',', '.'));
+      const patch = { name, qty: Number.isFinite(q) && q >= 0 ? q : null, unit: w.querySelector('#e-unit').value, aisle: w.querySelector('#e-aisle').value, estimated: false };
+      if (name !== m.name) patch.name_nl = null;
+      const [first, ...rest] = list;
+      Object.assign(first, patch);
+      if (rest.length) first.recipe = m.recipes.join(' · ').slice(0, 200) || null, patch.recipe = first.recipe;
+      S.items = S.items.filter(i => !rest.includes(i));
+      setPref('cache', S.items);
+      if (!first.id.startsWith('local-')) Q.push({ t: 'upd', id: first.id, patch });
+      for (const r of rest) if (!r.id.startsWith('local-')) Q.push({ t: 'del', id: r.id });
+      learn(first);
+      Q.flush().then(() => setOffline(!navigator.onLine));
+      close(); render();
+    };
+  });
+}
+
 /* Learning your branch: the order you tick aisles in Shopping mode becomes that store's order.
    Only the aisles you visited swap places among themselves; the rest keep their spot. */
 function learnOrder(sid, trip) {
@@ -399,14 +485,14 @@ function learnOrder(sid, trip) {
 
 /* Tick = bought: it fades out and is removed from the database after 5 s, unless you tap Undo. */
 function tick(li) {
-  const id = li.dataset.id, item = S.items.find(i => i.id === id); if (!item || li.classList.contains('done')) return;
+  const ids = li.dataset.ids.split(','), item = S.items.find(i => i.id === ids[0]); if (!item || li.classList.contains('done')) return;
   li.classList.add('done'); li.setAttribute('aria-checked', 'true');
   navigator.vibrate?.(8);
   if (document.body.classList.contains('shopmode') && S.trip && S.trip[S.trip.length - 1] !== item.aisle) S.trip.push(item.aisle);
   setTimeout(() => li.classList.add('gone'), 350);
-  S.pending.set(id, setTimeout(() => commitDelete(id), 5000));
+  for (const id of ids) S.pending.set(id, setTimeout(() => commitDelete(id), 5000));
   setTimeout(render, 650);
-  toast(`Bought ${item.name_nl && nl() ? item.name_nl : item.name}`, 5000, { label: 'Undo', run: () => { clearTimeout(S.pending.get(id)); S.pending.delete(id); render(); } });
+  toast(`Bought ${item.name_nl && nl() ? item.name_nl : item.name}`, 5000, { label: 'Undo', run: () => { for (const id of ids) { clearTimeout(S.pending.get(id)); S.pending.delete(id); } render(); } });
 }
 function commitDelete(id) {
   S.pending.delete(id);
@@ -583,6 +669,7 @@ function viewRecipe(id) {
     <h1 class="rtitle">${esc(r.title)}</h1>
     ${d.original_title ? `<p class="muted orig">${esc(d.original_title)}</p>` : ''}
     <p class="facts">${esc([mins(d.total_min), sv ? sv + ' servings' : '', d.cuisine].filter(Boolean).join(' · '))}${src.url ? ` · <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.site || 'Source')} ↗</a>` : ''}</p>
+    ${(() => { const p = prepNotes(d); return p.length ? `<div class="prep"><b>Before you start</b>${esc(p.join('  ·  '))}</div>` : ''; })()}
     <h2 class="sec">Ingredients</h2>
     ${(d.ingredient_groups || []).map(g => `${g.name ? `<h3 class="sub-sec">${esc(g.name)}</h3>` : ''}<ul class="ing">${g.items.map(it => `<li><span class="q">${esc(amount(it, scale))}</span><span>${esc(it.name)}${it.prep ? `<span class="muted">, ${esc(it.prep)}</span>` : ''}</span></li>`).join('')}</ul>`).join('')}
     <h2 class="sec">Steps</h2>
@@ -643,97 +730,144 @@ function openCook(r, start) {
   const d = r.data, steps = d.steps || [], n = steps.length, scale = scaleOf(d);
   let idx = start, size = pref('cook.size', 1);
   const ready = new Set(pref('ready.' + r.mise_id, [])), used = new Set(pref('used.' + r.mise_id, []));
-  let timer = null;   // {step, end, paused, left, done, ring}
   const el = document.createElement('div');
-  el.className = 'cook'; document.body.appendChild(el); document.body.classList.add('cooking');
+  el.className = 'cook'; el.dataset.rid = r.mise_id; document.body.appendChild(el); document.body.classList.add('cooking');
   (async () => { try { if ('wakeLock' in navigator) cookWake = await navigator.wakeLock.request('screen'); } catch {} })();
   const screenText = () => {
-    if (idx === -1) return 'Get everything ready. ' + d.ingredient_groups.flatMap(g => g.items.map(it => [amount(it, scale), it.name].filter(Boolean).join(' '))).join('. ') + '.';
+    if (idx === -1) return 'Get everything ready. ' + prepNotes(d).map(p => p + '.').join(' ') + ' ' + d.ingredient_groups.flatMap(g => g.items.map(it => [amount(it, scale), it.name].filter(Boolean).join(' '))).join('. ') + '.';
     if (idx === n) return 'Done. Enjoy your meal!';
     const s = steps[idx];
     return `${s.section ? s.section + '. ' : ''}Step ${idx + 1}. ${stepPlain(d, s.text, scale)}${s.minutes ? ` There's a ${mins(s.minutes)} timer for this step.` : ''}`;
   };
-  const timerHTML = () => {
-    const s = steps[idx];
-    if (!timer || timer.step !== idx) return `<div class="tc-time">${mmss(s.minutes * 60)}</div><button class="btn primary" data-t="start">${ICON.timer}Start timer</button>`;
-    if (timer.done) return `<div class="tc-time">Time's up</div><div class="row"><button class="btn ghost" data-t="add">+1 min</button><button class="btn primary" data-t="stop">Stop</button></div>`;
-    return `<div class="tc-time" id="live">${mmss((timer.paused ? timer.left : timer.end - Date.now()) / 1000)}</div><div class="row">
-      <button class="btn ghost icon-only" data-t="${timer.paused ? 'resume' : 'pause'}">${timer.paused ? ICON.play : ICON.pause}</button>
-      <button class="btn ghost" data-t="add">+1 min</button><button class="btn ghost" data-t="stop">Cancel</button></div>`;
-  };
-  const tick = () => {
-    if (!el.isConnected) return;
-    if (timer && !timer.done && !timer.paused && Date.now() >= timer.end) {
-      timer.done = true; beep(); navigator.vibrate?.([400, 200, 400]);
-      let k = 0; timer.ring = setInterval(() => { beep(); if (++k > 40) clearInterval(timer.ring); }, 3000);
-      if (timer.step === idx) draw(); else toast(`Step ${timer.step + 1} timer is done`, 8000, { label: 'Go', run: () => { idx = timer.step; draw(); } });
-    }
-    const live = el.querySelector('#live'); if (live && timer) live.textContent = mmss((timer.paused ? timer.left : timer.end - Date.now()) / 1000);
-    setTimeout(tick, 500);
-  };
   const draw = () => {
-    el.style.setProperty('--cook-size', size);
+    el.style.setProperty('--cook-size', size); el.dataset.step = idx;
     const segs = Array.from({ length: n }, (_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'now' : ''}"></i>`).join('');
-    let body, nav;
+    const s = idx >= 0 && idx < n ? steps[idx] : null;
+    const running = s && TIMERS.find(t => t.rid === r.mise_id && t.step === idx);
+    const timerBtn = s?.minutes && !running ? `<button class="tbtn" data-go="timer">${ICON.timer}${mins(s.minutes)}</button>` : '';
+    let side = '', body, nav;
     if (idx === -1) {
-      const total = d.ingredient_groups.reduce((a, g) => a + g.items.length, 0);
-      body = `<h2>Get everything ready</h2><p class="muted">Set things out and tick them off. ${ready.size}/${total}</p>
+      const total = d.ingredient_groups.reduce((a, g) => a + g.items.length, 0), prep = prepNotes(d);
+      body = `<h2>Get everything ready</h2><p class="muted">Tick things off as you set them out · ${ready.size}/${total}</p>
+        ${prep.length ? `<div class="prep"><b>Before you start</b>${esc(prep.join('  ·  '))}</div>` : ''}
         ${d.ingredient_groups.map(g => `${g.name ? `<h3 class="sub-sec">${esc(g.name)}</h3>` : ''}<ul class="ready">${g.items.map(it => `<li data-r="${esc(it.id)}" class="${ready.has(it.id) ? 'done' : ''}"><span class="tick"></span><span class="grow"><b>${esc(amount(it, scale))}</b> ${esc(it.name)}</span></li>`).join('')}</ul>`).join('')}`;
       nav = `<button class="btn primary wide big" data-go="next">Start cooking</button>`;
     } else if (idx === n) {
       body = `<div class="finish"><div class="empty-mark">${ICON.check}</div><h2>Done. Enjoy!</h2></div>`;
       nav = `<button class="btn ghost" data-go="prev">Back</button><button class="btn primary" data-go="close">Close</button>`;
     } else {
-      const s = steps[idx], uses = stepUses(d, s.text), v = videoLink(d, s.t), next = steps[idx + 1];
+      const uses = stepUses(d, s.text), v = videoLink(d, s.t), next = steps[idx + 1];
+      side = uses.length ? `<div class="side"><div class="uses">${uses.map(u => `<button class="chip use ${used.has(u.id) ? 'on' : ''}" data-use="${esc(u.id)}"><span class="ck"></span><b>${esc(amount(u, scale))}</b> ${esc(u.name)}</button>`).join('')}</div></div>` : '';
       body = `${s.section ? `<div class="section">${esc(s.section)}</div>` : ''}<div class="txt">${stepHTML(d, s.text, scale)}</div>
-        ${uses.length ? `<div class="uses">${uses.map(u => `<button class="chip use ${used.has(u.id) ? 'on' : ''}" data-use="${esc(u.id)}"><span class="ck"></span><b>${esc(amount(u, scale))}</b> ${esc(u.name)}</button>`).join('')}</div>` : ''}
-        ${s.minutes ? `<div class="timer-card ${timer?.step === idx && timer.done ? 'ringing' : ''}">${timerHTML()}</div>` : ''}
-        ${v ? `<a class="pill" href="${esc(v)}" target="_blank" rel="noopener noreferrer">${ICON.play}Watch this step (${mmss(s.t)})</a>` : ''}
+        ${v ? `<a class="watch" href="${esc(v)}" target="_blank" rel="noopener noreferrer">${ICON.play}${mmss(s.t)}</a>` : ''}
         ${next ? `<div class="next-up"><span>Next</span>${esc(stepPlain(d, next.text, scale))}</div>` : ''}`;
-      nav = `<button class="btn ghost" data-go="prev">Back</button><button class="btn primary" data-go="next">${idx === n - 1 ? 'Finish' : 'Next step'}</button>`;
+      nav = `<button class="btn ghost" data-go="prev">Back</button><button class="btn primary" data-go="next">${idx === n - 1 ? 'Finish' : 'Next'}</button>`;
     }
     el.innerHTML = `<div class="top"><button class="icon-btn" data-go="close" aria-label="Close">${ICON.close}</button>
         <div class="step-count">${idx === -1 ? 'Get ready' : idx === n ? 'Done' : `Step ${idx + 1} <span>of ${n}</span>`}</div>
+        ${timerBtn}
         ${'speechSynthesis' in window ? `<button class="icon-btn speak ${SPEECH.on ? 'on' : ''}" data-go="read" aria-label="Read aloud">${ICON.speaker}</button>` : ''}
         <button class="icon-btn" data-go="size" aria-label="Text size">${ICON.text}</button></div>
-      <div class="segs">${segs}</div><div class="body">${body}</div><div class="nav">${nav}</div>`;
+      <div class="segs">${segs}</div>
+      <div class="cook-main ${side ? 'has-side' : ''}">${side}<div class="body">${body}</div></div>
+      <div class="nav">${nav}</div>`;
     if (idx >= 0 && idx < n) setPref('cook.' + r.mise_id, { idx, at: Date.now() });
     if (SPEECH.on) say(screenText());
+    renderIsland();
   };
+  el._goto = i => { idx = Math.max(-1, Math.min(i, n)); draw(); };
+  el._redraw = draw;
   el.addEventListener('click', e => {
-    const g = e.target.closest('[data-go]'), t = e.target.closest('[data-t]'), u = e.target.closest('[data-use]'), rd = e.target.closest('[data-r]');
+    const g = e.target.closest('[data-go]'), u = e.target.closest('[data-use]'), rd = e.target.closest('[data-r]');
     if (rd) { const id = rd.dataset.r; ready.has(id) ? ready.delete(id) : ready.add(id); setPref('ready.' + r.mise_id, [...ready]); draw(); return; }
     if (u) { const id = u.dataset.use; used.has(id) ? used.delete(id) : used.add(id); setPref('used.' + r.mise_id, [...used]); u.classList.toggle('on', used.has(id)); return; }
-    if (t) {
-      const a = t.dataset.t, s = steps[idx];
-      if (a === 'start') { if (timer?.ring) clearInterval(timer.ring); timer = { step: idx, end: Date.now() + s.minutes * 60e3, paused: false, left: 0, done: false }; }
-      if (a === 'pause') { timer.left = timer.end - Date.now(); timer.paused = true; }
-      if (a === 'resume') { timer.end = Date.now() + timer.left; timer.paused = false; }
-      if (a === 'add') { if (timer.done) { clearInterval(timer.ring); timer.done = false; timer.end = Date.now() + 60e3; } else if (timer.paused) timer.left += 60e3; else timer.end += 60e3; }
-      if (a === 'stop') { clearInterval(timer?.ring); timer = null; }
-      draw(); return;
-    }
     if (!g) return;
     const a = g.dataset.go;
     if (a === 'next' && idx < n) { idx++; draw(); }
     if (a === 'prev' && idx > -1) { idx--; draw(); }
     if (a === 'close') close();
+    if (a === 'timer') { startTimer(r, idx); draw(); }
     if (a === 'size') { size = size >= 1.3 ? 0.85 : Math.round((size + 0.15) * 100) / 100; setPref('cook.size', size); el.style.setProperty('--cook-size', size); }
     if (a === 'read') { SPEECH.on = !SPEECH.on; setPref('cook.read', SPEECH.on); g.classList.toggle('on', SPEECH.on); if (SPEECH.on) say(screenText()); else hush(); }
   });
   let x0 = null, y0 = null;
-  el.addEventListener('touchstart', e => { if (e.target.closest('.timer-card')) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchstart', e => { if (e.target.closest('.side')) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   el.addEventListener('touchend', e => {
     if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (dx < 0 && idx < n) idx++; else if (dx > 0 && idx > -1) idx--; draw(); }
   });
   function close() {
-    clearInterval(timer?.ring); hush(); el.remove(); document.body.classList.remove('cooking');
+    hush(); el.remove(); document.body.classList.remove('cooking'); renderIsland();
     if (idx === n) ['cook.', 'used.', 'ready.'].forEach(k => localStorage.removeItem('mand.' + k + r.mise_id));
-    try { cookWake?.release(); } catch {} cookWake = null;
+    if (!TIMERS.length) { try { cookWake?.release(); } catch {} cookWake = null; }
   }
   el._close = close;
-  draw(); tick();
+  draw();
+}
+
+/* Before you start: oven, soaking, marinating, resting — found in the steps. */
+function prepNotes(d) {
+  const out = [], seen = new Set(), steps = d.steps || [];
+  const dur = t => { const m = t.match(/(\d+(?:[.,]\d+)?)\s*(?:–|-|to)?\s*(\d+(?:[.,]\d+)?)?\s*(hours?|hrs?|h\b|minutes?|mins?)/i); if (!m) return '';
+    const v = m[2] || m[1]; return /^h/i.test(m[3]) ? `${v} h` : `${v} min`; };
+  steps.forEach((s, i) => {
+    const t = stepPlain(d, s.text, 1), add = (k, txt) => { if (!seen.has(k)) { seen.add(k); out.push(`${txt} (step ${i + 1})`); } };
+    const oven = t.match(/(\d{2,3})\s*°\s*C(?:[^.]*?\b(fan)\b)?/i);
+    if (oven && /oven|bake|roast|preheat/i.test(t)) add('oven', `Oven ${oven[1]} °C${oven[2] ? ' fan' : ''}`);
+    if (/overnight/i.test(t)) add('night', 'Start the day before');
+    for (const [k, w] of [['Soak', /\bsoak/i], ['Marinate', /\bmarinat/i], ['Rest', /\b(rest|chill|prove|rise|ferment)\b/i]])
+      if (w.test(t)) { const dd = dur(t); if (dd && (k !== 'Rest' || /h$/.test(dd) || parseInt(dd) >= 30)) add(k, `${k} ${dd}`); }
+  });
+  return out.slice(0, 4);
+}
+
+/* ------------------------------------------------------------ timers + mini timer (top of the screen, on every page) */
+const TIMERS = [];
+const leftOf = t => (t.paused ? t.left : t.end - Date.now()) / 1000;
+function startTimer(r, i) {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
+  const s = r.data.steps[i];
+  if (!s?.minutes || TIMERS.some(t => t.rid === r.mise_id && t.step === i)) return;
+  TIMERS.push({ id: Math.random().toString(36).slice(2), rid: r.mise_id, step: i, label: `${r.title.split(' ').slice(0, 3).join(' ')} · step ${i + 1}`,
+    end: Date.now() + s.minutes * 60000, paused: false, left: 0, done: false });
+  tickTimers();
+}
+function removeTimer(t) { clearInterval(t.ring); TIMERS.splice(TIMERS.indexOf(t), 1); document.querySelector('.cook')?._redraw?.(); renderIsland(); }
+let tickHandle = null;
+function tickTimers() {
+  clearTimeout(tickHandle);
+  for (const t of TIMERS) if (!t.done && !t.paused && leftOf(t) <= 0) {
+    t.done = true; t.open = true; beep(); navigator.vibrate?.([400, 200, 400]);
+    let k = 0; t.ring = setInterval(() => { beep(); if (++k > 40) clearInterval(t.ring); }, 3000);
+  }
+  renderIsland();
+  if (TIMERS.length) tickHandle = setTimeout(tickTimers, 1000 - (Date.now() % 1000) + 5);
+}
+function renderIsland() {
+  const isl = document.getElementById('island');
+  if (!TIMERS.length) { isl.hidden = true; document.body.classList.remove('has-island'); return; }
+  const t = TIMERS.find(x => x.done) || [...TIMERS].sort((a, b) => leftOf(a) - leftOf(b))[0], more = TIMERS.length - 1;
+  isl.hidden = false; document.body.classList.add('has-island');
+  isl.className = (t.done ? 'done ' : '') + (t.open ? 'open' : '');
+  isl.innerHTML = `<button class="isl-main" data-isl="toggle">${ICON.timer}<b>${t.done ? 'Time\'s up' : mmss(Math.ceil(leftOf(t)))}</b><span>${esc(t.label)}${more ? ` · +${more}` : ''}</span></button>
+    ${t.open ? `<div class="isl-acts">${t.done ? `<button data-isl="add">+1 min</button><button data-isl="stop" class="strong">Stop</button>`
+      : `<button data-isl="${t.paused ? 'resume' : 'pause'}">${t.paused ? 'Resume' : 'Pause'}</button><button data-isl="add">+1 min</button><button data-isl="stop">Cancel</button>`}
+      <button data-isl="go">Go to step</button></div>` : ''}`;
+  isl.onclick = e => {
+    const a = e.target.closest('[data-isl]')?.dataset.isl; if (!a) return;
+    if (a === 'toggle') t.open = !t.open;
+    if (a === 'pause') { t.left = t.end - Date.now(); t.paused = true; }
+    if (a === 'resume') { t.end = Date.now() + t.left; t.paused = false; }
+    if (a === 'add') { if (t.done) { clearInterval(t.ring); t.done = false; t.end = Date.now() + 60e3; } else if (t.paused) t.left += 60e3; else t.end += 60e3; }
+    if (a === 'stop') return removeTimer(t);
+    if (a === 'go') {
+      t.open = false;
+      const c = document.querySelector('.cook');
+      if (c && c.dataset.rid === t.rid) c._goto(t.step);
+      else { const rr = recipe(t.rid); if (rr) { location.hash = '#/r/' + encodeURIComponent(t.rid); setTimeout(() => openCook(rr, t.step), 60); } }
+    }
+    tickTimers();
+  };
 }
 
 /* ------------------------------------------------------------ settings (only what belongs to Mand) */
