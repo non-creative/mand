@@ -2,7 +2,13 @@
 
 **What it is:** a shopping-list PWA (“mand” = basket). Mise sends a recipe's shopping list to it; in the supermarket the list is grouped in the store's walking order, and ticking an item removes it from the database (with Undo). Works away from home and offline.
 
-Version **1.1** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+Version **1.2** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+
+## What's new in 1.2 — stores
+- Each aisle heading shows **where it usually is** in that chain (entrance, bakery at the door, chilled back wall, chest freezers, by the tills…) — `ZONES` in `app.js`. These are general layouts, not store maps.
+- **Mand learns your branch:** in Shop mode the order you tick aisles is remembered; when you tap Done, the visited aisles are re-ordered to match your walk (unvisited aisles keep their place) and saved per store (`mand.order.<store>`, `mand.learned.<store>`). The list then says “In your Jumbo's order” and hides the generic hints. Reset in Edit aisle order.
+- Lidl, Aldi and Dirk show a note on World foods: often not stocked — AH, Jumbo or a toko will.
+- The store picker previews each store's first aisles and marks “your layout”. Service-worker cache `mand-v3`.
 
 ## What's new in 1.1 (run the setup SQL once more — it keeps everything)
 - **Recipes tab:** recipes sent from Mise (`mand_recipes`, same list-key protection) open offline, with the same cook mode as Mise: Get ready checklist, one step per screen, ingredient ticks, in-step timer with alarm, read aloud, text size, swipe, screen kept awake, resume. Remove a recipe with the bin icon (stays in Mise).

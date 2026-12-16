@@ -224,3 +224,14 @@ body.cooking { overflow: hidden; }
 .cook .nav .btn.ghost { flex: 0 0 34%; } .cook .nav .btn.primary { flex: 1; }
 
 a.icon-btn { color: inherit; }
+
+/* 1.2: store zones */
+.aisle h2 .al { flex: none; }
+.aisle h2 .zone { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; color: var(--faint); white-space: nowrap; }
+.sparse { margin: 2px 0 2px 32px; font-size: 13px; color: var(--brand); }
+.store-row .sn { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 0; }
+.store-row .sn em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--ok); margin-top: 1px; }
+.store-row .sn small { font-size: 13px; color: var(--muted); font-weight: 400; }
+.store-row .ok { color: var(--brand); }
+.store-row { min-height: 62px; }
+.store-row .sn { color: var(--text); }

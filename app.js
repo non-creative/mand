@@ -20,6 +20,24 @@ const STORES = {
   plus:  { name: 'Plus', order: ['Fruit & veg', 'Fresh herbs', 'Bread & bakery', 'Meat & fish', 'Dairy & eggs', 'Rice, pasta & grains', 'World foods', 'Tins & jars', 'Oils, sauces & condiments', 'Spices & seasoning', 'Baking', 'Nuts & seeds', 'Drinks', 'Frozen', 'Other'] },
   toko:  { name: 'Toko / Asian store', order: ['Fruit & veg', 'Fresh herbs', 'Rice, pasta & grains', 'Spices & seasoning', 'Oils, sauces & condiments', 'Tins & jars', 'World foods', 'Nuts & seeds', 'Dairy & eggs', 'Meat & fish', 'Frozen', 'Drinks', 'Baking', 'Bread & bakery', 'Other'] },
 };
+/* Where each aisle usually is, per chain (general layout; Mand then learns your branch from your trips). */
+const Z = { in: 'entrance', veg: 'with the veg', bake: 'bakery corner', bakeIn: 'bakery, at the door', chill: 'chilled wall', chillBack: 'chilled, back wall',
+  mid: 'middle aisles', back: 'back wall', freeze: 'freezers', freezeTill: 'freezers by the tills', chest: 'chest freezers', till: 'by the tills', counter: 'meat counter' };
+const ZONES = {
+  any:   { 'Fruit & veg': Z.in, 'Fresh herbs': Z.veg, 'Bread & bakery': Z.bake, 'Meat & fish': Z.chill, 'Dairy & eggs': Z.chill, Drinks: Z.back, Frozen: Z.freeze },
+  ah:    { 'Fruit & veg': Z.in, 'Fresh herbs': Z.veg, 'Bread & bakery': Z.bake, 'Meat & fish': Z.chillBack, 'Dairy & eggs': Z.chillBack, Drinks: Z.back, Frozen: Z.freezeTill },
+  jumbo: { 'Fruit & veg': Z.in, 'Fresh herbs': Z.veg, 'Bread & bakery': Z.bake, 'Meat & fish': Z.chill, 'Dairy & eggs': Z.chill, Frozen: Z.freeze, Drinks: 'last aisle' },
+  lidl:  { 'Bread & bakery': Z.bakeIn, 'Fruit & veg': 'just inside', 'Fresh herbs': Z.veg, 'Dairy & eggs': Z.chill, 'Meat & fish': Z.chill, 'World foods': 'small shelf, middle', Drinks: 'near the end', Frozen: Z.chest },
+  aldi:  { 'Fruit & veg': Z.in, 'Fresh herbs': Z.veg, 'Bread & bakery': Z.bakeIn, Drinks: 'before the tills', 'Dairy & eggs': Z.chillBack, 'Meat & fish': Z.chillBack, Frozen: Z.chest },
+  dirk:  { 'Fruit & veg': Z.in, 'Fresh herbs': Z.veg, 'Meat & fish': Z.counter, 'Dairy & eggs': Z.chill, 'Bread & bakery': Z.bake, Drinks: Z.back, Frozen: Z.freezeTill },
+  plus:  { 'Fruit & veg': Z.in, 'Fresh herbs': Z.veg, 'Bread & bakery': Z.bake, 'Meat & fish': Z.chillBack, 'Dairy & eggs': Z.chillBack, Drinks: Z.back, Frozen: Z.freezeTill },
+  toko:  { 'Fruit & veg': 'at the front', 'Fresh herbs': 'at the front', 'Rice, pasta & grains': 'big bags, on the floor', 'Spices & seasoning': 'front shelves', Frozen: 'back freezers' },
+};
+for (const k in ZONES) for (const a of ['Rice, pasta & grains', 'Tins & jars', 'Spices & seasoning', 'Baking', 'Oils, sauces & condiments', 'Nuts & seeds', 'World foods'])
+  if (!ZONES[k][a]) ZONES[k][a] = Z.mid;
+/* Discounters often don't carry speciality ingredients. */
+const SPARSE = { lidl: ['World foods'], aldi: ['World foods'], dirk: ['World foods'] };
+
 /* Simple aisle guess for items typed into Mand by hand (English + Dutch words). */
 const GUESS = [
   ['Fresh herbs', /\b(coriander|cilantro|basil|parsley|mint|dill|chives|thyme|rosemary|curry leaves|koriander|basilicum|peterselie|munt|dille|bieslook|tijm|rozemarijn)\b/],
@@ -301,6 +319,7 @@ function render() {
     groups = order.map(a => [a, dutch ? NL[a] : a, items.filter(i => (AISLES.includes(i.aisle) ? i.aisle : 'Other') === a)]).filter(([, , l]) => l.length);
   }
   const bought = pref('bought', []).filter(b => b.day === today());
+  const learned = pref('learned.' + sid, 0) > 0;
   const add = document.getElementById('addname');
   const keepAdd = add && document.activeElement === add ? add.value : null;
   const row = i => { const amt = amount(i); const main = dutch && i.name_nl ? i.name_nl : i.name;
@@ -309,14 +328,16 @@ function render() {
       <div class="grow"><div class="name">${amt ? `<b>${i.estimated ? '≈ ' : ''}${esc(amt)}</b> ` : ''}${esc(main)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div></li>`; };
   $app.innerHTML = `${header('list')}
     <div class="summary">
-      <div class="sum-l"><div><span class="count">${items.length}</span> ${items.length === 1 ? 'thing' : 'things'} to buy</div></div>
+      <div class="sum-l"><div><span class="count">${items.length}</span> ${items.length === 1 ? 'thing' : 'things'} to buy</div>
+        ${items.length && !byRecipe ? `<div class="muted small">${learned ? `In your ${esc(STORES[sid].name)}'s order` : `${esc(STORES[sid].name)} · typical layout`}</div>` : ''}</div>
       ${items.length ? `<div class="sum-r">
         <div class="mini-seg"><button data-g="aisle" class="${byRecipe ? '' : 'on'}">Aisle</button><button data-g="recipe" class="${byRecipe ? 'on' : ''}">Recipe</button></div>
         <button class="btn ${shop ? 'primary' : 'ghost'} small" id="shop">${ICON.cart}${shop ? 'Done' : 'Shop'}</button></div>` : ''}
     </div>
     ${groups.length ? groups.map(([key, label, l], gi) => `
       <section class="aisle">
-        <h2>${byRecipe ? '' : `<span class="n">${gi + 1}</span>`}${esc(label)}${!byRecipe && dutch ? `<span class="en">${esc(key)}</span>` : ''}</h2>
+        <h2>${byRecipe ? '' : `<span class="n">${gi + 1}</span>`}<span class="al">${esc(label)}</span>${!byRecipe && ZONES[sid]?.[key] && !learned ? `<span class="zone">${esc(ZONES[sid][key])}</span>` : ''}</h2>
+        ${!byRecipe && SPARSE[sid]?.includes(key) ? `<p class="sparse">${esc(STORES[sid].name)} often doesn't stock these — AH, Jumbo or a toko will.</p>` : ''}
         <ul>${l.map(row).join('')}</ul>
       </section>`).join('')
     : `<div class="empty"><div class="empty-mark">${ICON.check}</div><b>All done</b><p class="muted">Send a recipe's list from Mise, or add things below.</p></div>`}
@@ -352,6 +373,8 @@ let wake = null;
 async function toggleShop() {
   const on = !document.body.classList.contains('shopmode');
   document.body.classList.toggle('shopmode', on);
+  if (on) S.trip = [];
+  else learnOrder(store(), S.trip || []);
   S.shopStart = on ? S.items.filter(i => !S.pending.has(i.id)).length : 0;
   try {
     if (on && 'wakeLock' in navigator) wake = await navigator.wakeLock.request('screen');
@@ -360,11 +383,26 @@ async function toggleShop() {
   render();
 }
 
+/* Learning your branch: the order you tick aisles in Shopping mode becomes that store's order.
+   Only the aisles you visited swap places among themselves; the rest keep their spot. */
+function learnOrder(sid, trip) {
+  const seen = []; for (const a of trip) if (AISLES.includes(a) && !seen.includes(a)) seen.push(a);
+  if (seen.length < 2) return;
+  const order = [...orderFor(sid)];
+  const slots = seen.map(a => order.indexOf(a)).sort((x, y) => x - y);
+  const before = order.join('|');
+  slots.forEach((pos, i) => { order[pos] = seen[i]; });
+  setPref('order.' + sid, order);
+  setPref('learned.' + sid, pref('learned.' + sid, 0) + 1);
+  if (order.join('|') !== before) toast(`Learned your ${STORES[sid].name} layout from this trip`, 3500);
+}
+
 /* Tick = bought: it fades out and is removed from the database after 5 s, unless you tap Undo. */
 function tick(li) {
   const id = li.dataset.id, item = S.items.find(i => i.id === id); if (!item || li.classList.contains('done')) return;
   li.classList.add('done'); li.setAttribute('aria-checked', 'true');
   navigator.vibrate?.(8);
+  if (document.body.classList.contains('shopmode') && S.trip && S.trip[S.trip.length - 1] !== item.aisle) S.trip.push(item.aisle);
   setTimeout(() => li.classList.add('gone'), 350);
   S.pending.set(id, setTimeout(() => commitDelete(id), 5000));
   setTimeout(render, 650);
@@ -475,8 +513,9 @@ function setOffline(v) { if (S.offline !== v) { S.offline = v; if (!document.que
 function pickStore() {
   const sid = store();
   sheet('Where are you shopping?', `
-    <div class="stores">${Object.entries(STORES).map(([id, s]) => `<button class="store-row ${id === sid ? 'on' : ''}" data-s="${id}">${esc(s.name)}${id === sid ? '<span>✓</span>' : ''}</button>`).join('')}</div>
-    <p class="muted small" style="margin:14px 2px 6px">Aisles follow the usual walking order for this chain. Every branch differs a little, so you can match yours:</p>
+    <div class="stores">${Object.entries(STORES).map(([id, s]) => { const first = orderFor(id).slice(0, 3).map(a => nl() ? NL[a] : a).join(' → ');
+      return `<button class="store-row ${id === sid ? 'on' : ''}" data-s="${id}"><span class="sn">${esc(s.name)}${pref('learned.' + id, 0) ? '<em>your layout</em>' : ''}<small>${esc(first)} …</small></span>${id === sid ? '<span class="ok">✓</span>' : ''}</button>`; }).join('')}</div>
+    <p class="muted small" style="margin:14px 2px 6px">Starts from the usual layout for each chain. Use <b>Shop</b> mode in the store and Mand learns your branch from the order you tick things. You can also set it by hand:</p>
     <button class="btn ghost wide" id="edit">Edit aisle order for ${esc(STORES[sid].name)}</button>`, (w, close) => {
     w.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { setPref('store', b.dataset.s); close(); render(); });
     w.querySelector('#edit').onclick = () => { close(); setTimeout(editOrder, 160); };
@@ -498,7 +537,7 @@ function editOrder() {
       if (d) { const i = +d.dataset.down; [order[i + 1], order[i]] = [order[i], order[i + 1]]; }
       if (u || d) { setPref('order.' + sid, order); draw(w); }
     };
-    w.querySelector('#reset').onclick = () => { localStorage.removeItem('mand.order.' + sid); order = [...STORES[sid].order]; draw(w); };
+    w.querySelector('#reset').onclick = () => { localStorage.removeItem('mand.order.' + sid); localStorage.removeItem('mand.learned.' + sid); order = [...STORES[sid].order]; draw(w); };
     w.querySelector('#done').onclick = () => { close(); render(); };
   });
 }
