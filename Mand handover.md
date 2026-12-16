@@ -2,7 +2,16 @@
 
 **What it is:** a shopping-list PWA (“mand” = basket). Mise sends a recipe's shopping list to it; in the supermarket the list is grouped in the store's walking order, and ticking an item removes it from the database (with Undo). Works away from home and offline.
 
-Version **1.0** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+Version **1.1** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+
+## What's new in 1.1 (run the setup SQL once more — it keeps everything)
+- **Recipes tab:** recipes sent from Mise (`mand_recipes`, same list-key protection) open offline, with the same cook mode as Mise: Get ready checklist, one step per screen, ingredient ticks, in-step timer with alarm, read aloud, text size, swipe, screen kept awake, resume. Remove a recipe with the bin icon (stays in Mise).
+- **Bought today:** ticked items of the day under the list; tap → Put back.
+- **Usuals:** things added or bought twice or more appear as one-tap chips above the add bar (learned on the phone; also remember their aisle and Dutch name).
+- **Live between phones:** Supabase Realtime *broadcast* — after a change a content-free “changed” ping goes to a channel named after a SHA-256 of the list key; other phones refetch. Socket only while Mand is visible; polling drops to every 2 min while live (15 s otherwise).
+- **Group by Aisle / Recipe** and **Shopping mode** (bigger rows, nothing else on screen, screen stays on, progress bar).
+- Settings trimmed to: Dutch names, Connect Mise, Add a device (folded), Clear, Leave; “Update the database” only appears when the recipes table is missing.
+- CSP now also allows `wss://*.supabase.co` (live sync). Service-worker cache `mand-v2`.
 
 ## First-time setup
 1. **Supabase** (Qorvexa's project, which also holds Morsel's sync): SQL Editor → paste `supabase/setup.sql` → Run. It only creates `mand_items` and `mand_list_key()`; it never touches `gym_data` or `morsel_*`. Safe to run twice.

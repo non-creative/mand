@@ -52,6 +52,17 @@ const ICON = {
   down: svg('<path d="M6 9l6 6 6-6"/>'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
+  back: svg('<path d="M15 18l-6-6 6-6"/>'),
+  cart: svg('<path d="M3 4h2.2l2.3 11h10.8L21 7H6.3M9.5 20h.01M17.5 20h.01"/>'),
+  cook: svg('<path d="M4 11h16a8 8 0 0 1-16 0zM12 3v4M8 5v2M16 5v2"/>'),
+  speaker: svg('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
+  text: svg('<path d="M4 7V5h16v2M9 19h6M12 5v14"/>'),
+  list: svg('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'),
+  timer: svg('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>'),
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',
+  check: svg('<path d="M5 12l5 5 9-10"/>'),
+  trash: svg('<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/>'),
 };
 
 /* ------------------------------------------------------------ quantities */
@@ -60,9 +71,13 @@ function frac(n) {
   let b = o[0]; for (const x of o) if (Math.abs(f - x[0]) < Math.abs(f - b[0])) b = x;
   if (b[0] === 1) return String(w + 1); if (!b[1]) return String(w || (n > 0 ? '¼' : '0')); return (w || '') + b[1];
 }
-function amount(it) {
+function amount(it, scale = 1) {
   if (it.qty == null) return '';
-  let q = +it.qty, u = (it.unit || '').trim();
+  if (it.qty_max != null && +it.qty_max > +it.qty) {
+    const lo = amount({ qty: it.qty * scale, unit: it.unit }), hi = amount({ qty: it.qty_max * scale, unit: it.unit });
+    const u = (it.unit || '').trim(); return u && lo.endsWith(' ' + u) ? lo.slice(0, -u.length - 1) + '–' + hi : lo + '–' + hi;
+  }
+  let q = +it.qty * scale, u = (it.unit || '').trim();
   if (u === 'g' && q >= 1000) { q /= 1000; u = 'kg'; }
   if (u === 'ml' && q >= 1000) { q /= 1000; u = 'l'; }
   let t;
@@ -83,7 +98,7 @@ async function db(method, path, body) {
     headers: { apikey: c.a, Authorization: `Bearer ${c.a}`, 'x-list-key': c.k, 'Content-Type': 'application/json', Prefer: 'return=representation' },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (r.status === 404) throw new Error('The mand_items table is missing. Run the setup SQL in Supabase (Settings → Database setup).');
+  if (r.status === 404) { const e = new Error('A Mand table is missing. Run the latest setup SQL in Supabase (Settings → Database setup).'); e.missing = true; throw e; }
   if (r.status === 401 || r.status === 403) throw new Error('Supabase refused the request. Check the project URL and anon key.');
   if (!r.ok) throw new Error(`Supabase error ${r.status}`);
   const t = await r.text();
@@ -102,6 +117,8 @@ const Q = {
       try {
         if (op.t === 'del') await db('DELETE', `mand_items?id=eq.${encodeURIComponent(op.id)}`);
         if (op.t === 'add') await db('POST', 'mand_items', { ...op.item, list_key: cfg().k });
+        if (op.t === 'rdel') await db('DELETE', `mand_recipes?mise_id=eq.${encodeURIComponent(op.id)}`);
+        Live.ping();
       } catch (e) { if (!navigator.onLine || /Failed to fetch|NetworkError|Load failed/.test(e.message)) return; }   // keep for later
       q = Q.load(); q.shift(); Q.save(q);
     }
@@ -109,18 +126,23 @@ const Q = {
 };
 
 /* ------------------------------------------------------------ state */
-const S = { items: pref('cache', []), pending: new Map(), offline: !navigator.onLine, error: null };
+const S = {
+  items: pref('cache', []), recipes: pref('recipes', []), recipesMissing: false,
+  pending: new Map(), offline: !navigator.onLine, error: null,
+};
 const store = () => pref('store', 'any');
 const nl = () => pref('dutch', true);
 const orderFor = id => { const custom = pref('order.' + id, null); const base = STORES[id]?.order || STORES.any.order;
   return custom && custom.length === base.length ? custom : base; };
+const today = () => new Date().toISOString().slice(0, 10);
+const view = () => location.hash.startsWith('#/r/') ? 'recipe' : location.hash === '#/recipes' ? 'recipes' : 'list';
 
 function toast(msg, ms = 2600, action) {
   const t = document.getElementById('toast');
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
   t.hidden = false;
   if (action) t.querySelector('button').onclick = () => { t.hidden = true; clearTimeout(toast._t); action.run(); };
-  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; toast._done?.(); toast._done = null; }, ms);
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, ms);
 }
 
 function sheet(title, html, onMount) {
@@ -134,6 +156,50 @@ function sheet(title, html, onMount) {
   onMount?.(w, close);
   return close;
 }
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copied'); }
+  catch { toast('Select the text and copy it'); }
+}
+
+/* ------------------------------------------------------------ live sync between phones
+   Supabase Realtime “broadcast”: after any change a phone sends a content-free “changed” ping on a channel
+   named after a hash of the list key (unguessable); the others refetch. Open only while Mand is visible. */
+const Live = {
+  ws: null, topic: null, ref: 0, hb: null, retry: 1000, joined: false,
+  async topicName() {
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('mand:' + cfg().k));
+    return 'realtime:mand-' + [...new Uint8Array(d)].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('');
+  },
+  async open() {
+    if (!cfg() || this.ws || document.visibilityState !== 'visible' || !navigator.onLine) return;
+    this.topic = await this.topicName();
+    const c = cfg();
+    let ws;
+    try { ws = new WebSocket(`${c.u.replace(/^https/, 'wss')}/realtime/v1/websocket?apikey=${encodeURIComponent(c.a)}&vsn=1.0.0`); }
+    catch { return; }
+    this.ws = ws;
+    ws.onopen = () => {
+      this.retry = 1000;
+      this.send({ topic: this.topic, event: 'phx_join', payload: { config: { broadcast: { self: false, ack: false }, presence: { key: '' }, postgres_changes: [], private: false }, access_token: c.a } });
+      this.hb = setInterval(() => this.send({ topic: 'phoenix', event: 'heartbeat', payload: {} }), 25000);
+    };
+    ws.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.topic === this.topic && m.event === 'phx_reply' && m.payload?.status === 'ok') this.joined = true;
+      if (m.topic === this.topic && m.event === 'broadcast' && m.payload?.event === 'changed') refreshSoon();
+    };
+    ws.onclose = () => {
+      clearInterval(this.hb); this.ws = null; this.joined = false;
+      if (document.visibilityState === 'visible' && navigator.onLine) setTimeout(() => this.open(), this.retry = Math.min(this.retry * 2, 30000));
+    };
+    ws.onerror = () => { try { ws.close(); } catch {} };
+  },
+  close() { clearInterval(this.hb); if (this.ws) { this.ws.onclose = null; try { this.ws.close(); } catch {} } this.ws = null; this.joined = false; },
+  send(msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ ...msg, ref: String(++this.ref) })); },
+  ping() { if (this.joined) this.send({ topic: this.topic, event: 'broadcast', payload: { type: 'broadcast', event: 'changed', payload: {} } }); },
+};
+let refreshTimer = null;
+const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 300); };
 
 /* ------------------------------------------------------------ setup */
 const SUPA_RE = /^https:\/\/[a-z0-9]{10,40}\.supabase\.co$/;
@@ -170,18 +236,18 @@ function viewSetup() {
       <p class="err" id="err" hidden></p>
     </div>`;
   const err = m => { const e = document.getElementById('err'); e.textContent = m; e.hidden = false; };
-  document.getElementById('joinbtn').onclick = async () => {
+  document.getElementById('joinbtn').onclick = () => {
     const c = parseCode(document.getElementById('join').value);
     if (!c) return err('That isn\'t a Mand link or code.');
-    setPref('cfg', c); await start();
+    setPref('cfg', c); start();
   };
   document.getElementById('newbtn').onclick = async () => {
     const u = document.getElementById('url').value.trim().replace(/\/+$/, ''), a = document.getElementById('anon').value.trim();
     if (!SUPA_RE.test(u)) return err('The project URL looks like https://abcdefgh.supabase.co');
     if (a.length < 20) return err('Paste the anon public key.');
     setPref('cfg', { u, a, k: newKey() });
-    try { await db('GET', 'mand_items?select=id&limit=1'); await start(); }
-    catch (e) { await start(); showSQL(e.message); }
+    try { await db('GET', 'mand_items?select=id&limit=1'); start(); }
+    catch (e) { start(); showSQL(e.message); }
   };
 }
 
@@ -189,66 +255,109 @@ function showSQL(reason) {
   sheet('Database setup', `
     ${reason ? `<p class="err">${esc(reason)}</p>` : ''}
     <ol class="steps"><li>Open your Supabase project → <b>SQL Editor</b> → New query.</li>
-      <li>Paste this and press <b>Run</b>. It only creates Mand's own table; Qorvexa and Morsel are untouched.</li>
+      <li>Paste this and press <b>Run</b>. It only creates Mand's own tables and keeps anything already on your list.</li>
       <li>Come back and tap <b>Test</b>.</li></ol>
     <textarea class="code" readonly id="sql">Loading…</textarea>
     <div class="row"><button class="btn ghost" id="cp">Copy SQL</button><button class="btn primary" id="test">Test</button></div>`, (w, close) => {
     fetch('supabase/setup.sql').then(r => r.text()).then(t => { w.querySelector('#sql').value = t; });
     w.querySelector('#cp').onclick = () => copy(w.querySelector('#sql').value);
     w.querySelector('#test').onclick = async () => {
-      try { await db('GET', 'mand_items?select=id&limit=1'); toast('Connected ✓'); close(); refresh(); }
+      try { await db('GET', 'mand_items?select=id&limit=1'); await db('GET', 'mand_recipes?select=mise_id&limit=1'); S.recipesMissing = false; toast('Connected ✓'); close(); refresh(); }
       catch (e) { toast(e.message, 5000); }
     };
   });
 }
 
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); toast('Copied'); }
-  catch { toast('Select the text and copy it'); }
-}
-
-/* ------------------------------------------------------------ main list */
-function render() {
-  const sid = store(), order = orderFor(sid), dutch = nl();
-  const items = S.items.filter(i => !S.pending.has(i.id));
-  const groups = order.map(a => [a, items.filter(i => (AISLES.includes(i.aisle) ? i.aisle : 'Other') === a)]).filter(([, l]) => l.length);
-  const recipes = [...new Set(items.flatMap(i => (i.recipe || '').split(' · ')).filter(Boolean))];
-  const add = document.getElementById('addname');
-  const keepAdd = add && document.activeElement === add ? add.value : null;
-  $app.innerHTML = `
+/* ------------------------------------------------------------ header (shared by list + recipes) */
+function header(active) {
+  const sid = store(), nRec = S.recipes.length;
+  return `
     <div class="bar">
       <div class="brand"><img src="icons/icon.svg" alt="">Mand</div>
-      <button class="store-btn" id="store">${ICON.store}<span>${esc(STORES[sid]?.name || 'Any store')}</span>${ICON.chev}</button>
+      ${active === 'list' ? `<button class="store-btn" id="store">${ICON.store}<span>${esc(STORES[sid]?.name || 'Any store')}</span>${ICON.chev}</button>` : ''}
       <button class="icon-btn" id="settings" aria-label="Settings">${ICON.gear}</button>
     </div>
-    ${S.offline ? `<div class="status">Offline — ticks are saved and sync when you're back online.</div>` : ''}
-    ${S.error ? `<div class="status err">${esc(S.error)}</div>` : ''}
+    ${nRec ? `<div class="tabs" role="tablist"><a href="#/" class="${active === 'list' ? 'on' : ''}" role="tab">List</a><a href="#/recipes" class="${active === 'recipes' ? 'on' : ''}" role="tab">Recipes <span>${nRec}</span></a></div>` : ''}
+    ${S.offline ? `<div class="status">Offline — changes are saved and sync when you're back online.</div>` : ''}
+    ${S.error ? `<div class="status err">${esc(S.error)}</div>` : ''}`;
+}
+function bindHeader() {
+  document.getElementById('store')?.addEventListener('click', pickStore);
+  document.getElementById('settings')?.addEventListener('click', settings);
+}
+
+/* ------------------------------------------------------------ list */
+function render() {
+  if (view() !== 'list') return;
+  const sid = store(), order = orderFor(sid), dutch = nl(), byRecipe = pref('group', 'aisle') === 'recipe', shop = document.body.classList.contains('shopmode');
+  const items = S.items.filter(i => !S.pending.has(i.id));
+  let groups;
+  if (byRecipe) {
+    const map = new Map();
+    for (const i of items) { const k = (i.recipe || '').split(' · ')[0] || 'Added by you'; if (!map.has(k)) map.set(k, []); map.get(k).push(i); }
+    for (const l of map.values()) l.sort((a, b) => order.indexOf(a.aisle) - order.indexOf(b.aisle));
+    groups = [...map].sort(([a], [b]) => (a === 'Added by you') - (b === 'Added by you')).map(([k, l]) => [k, k, l]);
+  } else {
+    groups = order.map(a => [a, dutch ? NL[a] : a, items.filter(i => (AISLES.includes(i.aisle) ? i.aisle : 'Other') === a)]).filter(([, , l]) => l.length);
+  }
+  const bought = pref('bought', []).filter(b => b.day === today());
+  const add = document.getElementById('addname');
+  const keepAdd = add && document.activeElement === add ? add.value : null;
+  const row = i => { const amt = amount(i); const main = dutch && i.name_nl ? i.name_nl : i.name;
+    const sub = [dutch && i.name_nl && i.name_nl.toLowerCase() !== i.name.toLowerCase() ? i.name : '', byRecipe ? '' : i.recipe].filter(Boolean).join(' · ');
+    return `<li data-id="${esc(i.id)}" role="checkbox" aria-checked="false" tabindex="0"><span class="tick"></span>
+      <div class="grow"><div class="name">${amt ? `<b>${i.estimated ? '≈ ' : ''}${esc(amt)}</b> ` : ''}${esc(main)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div></li>`; };
+  $app.innerHTML = `${header('list')}
     <div class="summary">
-      <div><span class="count">${items.length}</span> ${items.length === 1 ? 'thing' : 'things'} to buy</div>
-      ${recipes.length ? `<div class="muted small">for ${esc(recipes.slice(0, 3).join(', '))}${recipes.length > 3 ? ` +${recipes.length - 3}` : ''}</div>` : ''}
+      <div class="sum-l"><div><span class="count">${items.length}</span> ${items.length === 1 ? 'thing' : 'things'} to buy</div></div>
+      ${items.length ? `<div class="sum-r">
+        <div class="mini-seg"><button data-g="aisle" class="${byRecipe ? '' : 'on'}">Aisle</button><button data-g="recipe" class="${byRecipe ? 'on' : ''}">Recipe</button></div>
+        <button class="btn ${shop ? 'primary' : 'ghost'} small" id="shop">${ICON.cart}${shop ? 'Done' : 'Shop'}</button></div>` : ''}
     </div>
-    ${groups.length ? groups.map(([a, l], gi) => `
+    ${groups.length ? groups.map(([key, label, l], gi) => `
       <section class="aisle">
-        <h2><span class="n">${gi + 1}</span>${esc(dutch ? NL[a] : a)}${dutch ? `<span class="en">${esc(a)}</span>` : ''}</h2>
-        <ul>${l.map(i => { const amt = amount(i); const main = dutch && i.name_nl ? i.name_nl : i.name; const sub = dutch && i.name_nl && i.name_nl.toLowerCase() !== i.name.toLowerCase() ? i.name : '';
-          return `<li data-id="${esc(i.id)}" role="checkbox" aria-checked="false" tabindex="0">
-            <span class="tick"></span>
-            <div class="grow"><div class="name">${amt ? `<b>${i.estimated ? '≈ ' : ''}${esc(amt)}</b> ` : ''}${esc(main)}</div>
-              ${sub || i.recipe ? `<div class="sub">${esc([sub, i.recipe].filter(Boolean).join(' · '))}</div>` : ''}</div></li>`; }).join('')}</ul>
+        <h2>${byRecipe ? '' : `<span class="n">${gi + 1}</span>`}${esc(label)}${!byRecipe && dutch ? `<span class="en">${esc(key)}</span>` : ''}</h2>
+        <ul>${l.map(row).join('')}</ul>
       </section>`).join('')
-    : `<div class="empty"><div class="empty-mark">✓</div><b>All done</b><p class="muted">Send a recipe's list from Mise, or add things below.</p></div>`}
+    : `<div class="empty"><div class="empty-mark">${ICON.check}</div><b>All done</b><p class="muted">Send a recipe's list from Mise, or add things below.</p></div>`}
+    ${bought.length && !shop ? `<details class="bought"><summary>Bought today (${bought.length})</summary>
+      <ul>${bought.map((b, i) => `<li data-b="${i}"><span class="grow">${amount(b) ? `<b>${esc(amount(b))}</b> ` : ''}${esc(dutch && b.name_nl ? b.name_nl : b.name)}</span><span class="put">Put back</span></li>`).join('')}</ul></details>` : ''}
+    ${shop ? '' : `<div class="usuals" id="usuals" hidden></div>
     <form class="addbar" id="addform" autocomplete="off">
-      <input id="addname" placeholder="Add something…" enterkeyhint="done" autocapitalize="sentences">
+      <input id="addname" placeholder="Add something…" enterkeyhint="done" autocapitalize="sentences" maxlength="160">
       <button class="btn primary icon-only" aria-label="Add">${ICON.plus}</button>
-    </form>`;
+    </form>`}
+    ${shop ? `<div class="shopbar"><div><b>${items.length}</b> left</div><div class="shop-progress"><i style="width:${S.shopStart ? Math.round((1 - items.length / S.shopStart) * 100) : 0}%"></i></div></div>` : ''}`;
+  bindHeader();
   if (keepAdd !== null) { const n = document.getElementById('addname'); n.value = keepAdd; n.focus(); }
-  document.getElementById('store').onclick = pickStore;
-  document.getElementById('settings').onclick = settings;
-  document.getElementById('addform').onsubmit = e => { e.preventDefault(); addItem(document.getElementById('addname').value); };
+  const form = document.getElementById('addform');
+  if (form) {
+    form.onsubmit = e => { e.preventDefault(); addItem(document.getElementById('addname').value); };
+    const inp = document.getElementById('addname');
+    inp.addEventListener('focus', showUsuals);
+    inp.addEventListener('input', showUsuals);
+    inp.addEventListener('blur', () => setTimeout(() => { const u = document.getElementById('usuals'); if (u && document.activeElement !== inp) u.hidden = true; }, 200));
+    if (!items.length) showUsuals();
+  }
+  $app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { setPref('group', b.dataset.g); render(); });
+  document.getElementById('shop')?.addEventListener('click', toggleShop);
   $app.querySelectorAll('.aisle li').forEach(li => {
-    const t = () => tick(li);
-    li.onclick = t; li.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); t(); } };
+    li.onclick = () => tick(li); li.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); tick(li); } };
   });
+  $app.querySelectorAll('[data-b]').forEach(li => li.onclick = () => putBack(+li.dataset.b));
+}
+
+/* Shopping mode: bigger rows, nothing else on screen, screen stays on, progress at the bottom. */
+let wake = null;
+async function toggleShop() {
+  const on = !document.body.classList.contains('shopmode');
+  document.body.classList.toggle('shopmode', on);
+  S.shopStart = on ? S.items.filter(i => !S.pending.has(i.id)).length : 0;
+  try {
+    if (on && 'wakeLock' in navigator) wake = await navigator.wakeLock.request('screen');
+    else if (!on && wake) { await wake.release(); wake = null; }
+  } catch {}
+  render();
 }
 
 /* Tick = bought: it fades out and is removed from the database after 5 s, unless you tap Undo. */
@@ -256,9 +365,8 @@ function tick(li) {
   const id = li.dataset.id, item = S.items.find(i => i.id === id); if (!item || li.classList.contains('done')) return;
   li.classList.add('done'); li.setAttribute('aria-checked', 'true');
   navigator.vibrate?.(8);
-  setTimeout(() => { li.classList.add('gone'); }, 350);
-  const timer = setTimeout(() => commitDelete(id), 5000);
-  S.pending.set(id, timer);
+  setTimeout(() => li.classList.add('gone'), 350);
+  S.pending.set(id, setTimeout(() => commitDelete(id), 5000));
   setTimeout(render, 650);
   toast(`Bought ${item.name_nl && nl() ? item.name_nl : item.name}`, 5000, { label: 'Undo', run: () => { clearTimeout(S.pending.get(id)); S.pending.delete(id); render(); } });
 }
@@ -267,44 +375,101 @@ function commitDelete(id) {
   const item = S.items.find(i => i.id === id);
   S.items = S.items.filter(i => i.id !== id);
   setPref('cache', S.items);
+  if (item) {
+    const { name, name_nl, qty, unit, aisle, recipe, estimated } = item;
+    setPref('bought', [{ name, name_nl, qty, unit, aisle, recipe, estimated, day: today() }, ...pref('bought', []).filter(b => b.day === today())].slice(0, 100));
+    learn(item);
+  }
   if (id.startsWith('local-')) {   // added offline and never synced: just drop the queued add
     Q.save(Q.load().filter(op => !(op.t === 'add' && op.item.name === item?.name && op.item.qty === item?.qty)));
+    render();
     return;
   }
   Q.push({ t: 'del', id });
   Q.flush().then(() => setOffline(!navigator.onLine));
+  if (!document.querySelector('.sheet-wrap') && document.activeElement?.id !== 'addname') render();
 }
 window.addEventListener('pagehide', () => { for (const [id, t] of S.pending) { clearTimeout(t); commitDelete(id); } });
 
-async function addItem(name) {
+function putBack(i) {
+  const list = pref('bought', []).filter(b => b.day === today());
+  const b = list[i]; if (!b) return;
+  list.splice(i, 1); setPref('bought', list);
+  const { day, ...item } = b;
+  insert(item);
+  toast(`Back on the list: ${b.name_nl && nl() ? b.name_nl : b.name}`);
+}
+
+/* Usuals: things you add or buy often, as one-tap chips above the add bar. */
+function learn(item) {
+  const k = item.name.toLowerCase().trim(); if (!k) return;
+  const u = pref('usual', {});
+  const e = u[k] || { name: item.name, name_nl: item.name_nl || null, aisle: item.aisle, n: 0 };
+  e.n += 1; e.last = Date.now(); if (item.name_nl) e.name_nl = item.name_nl;
+  u[k] = e;
+  const keys = Object.keys(u); if (keys.length > 150) keys.sort((a, b) => u[a].last - u[b].last).slice(0, keys.length - 150).forEach(k2 => delete u[k2]);
+  setPref('usual', u);
+}
+function showUsuals() {
+  const box = document.getElementById('usuals'); if (!box) return;
+  const q = (document.getElementById('addname')?.value || '').toLowerCase().trim();
+  const on = new Set(S.items.map(i => i.name.toLowerCase()));
+  const list = Object.values(pref('usual', {})).filter(u => u.n >= 2 && !on.has(u.name.toLowerCase()) && (!q || u.name.toLowerCase().includes(q) || (u.name_nl || '').toLowerCase().includes(q)))
+    .sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 10);
+  box.hidden = !list.length;
+  box.innerHTML = list.map(u => `<button type="button" class="uchip" data-u="${esc(u.name)}">${ICON.plus}${esc(nl() && u.name_nl ? u.name_nl : u.name)}</button>`).join('');
+  box.querySelectorAll('[data-u]').forEach(b => b.onmousedown = b.ontouchstart = e => {
+    e.preventDefault();
+    const u = Object.values(pref('usual', {})).find(x => x.name === b.dataset.u);
+    if (u) insert({ name: u.name, name_nl: u.name_nl, qty: null, unit: '', aisle: u.aisle, recipe: null, estimated: false });
+    showUsuals();
+  });
+}
+
+function addItem(name) {
   name = (name || '').trim().slice(0, 160);
   if (!name) return;
   const m = name.match(/^(\d+(?:[.,]\d+)?)\s*(g|kg|ml|l|x)?\s+(.+)$/i);
-  const item = { name: m ? m[3] : name, qty: m ? parseFloat(m[1].replace(',', '.')) : null, unit: m && m[2] && m[2].toLowerCase() !== 'x' ? m[2].toLowerCase() : '',
-    aisle: guessAisle(m ? m[3] : name), name_nl: null, recipe: null, estimated: false };
-  const tmp = { ...item, id: 'local-' + Date.now() };
-  S.items.push(tmp); setPref('cache', S.items);
+  const base = m ? m[3] : name;
+  const known = pref('usual', {})[base.toLowerCase()];
+  const item = { name: base, qty: m ? parseFloat(m[1].replace(',', '.')) : null, unit: m && m[2] && m[2].toLowerCase() !== 'x' ? m[2].toLowerCase() : '',
+    aisle: known?.aisle || guessAisle(base), name_nl: known?.name_nl || null, recipe: null, estimated: false };
   const inp = document.getElementById('addname'); if (inp) inp.value = '';
-  render(); document.getElementById('addname')?.focus();
+  learn(item);
+  insert(item);
+  document.getElementById('addname')?.focus();
+}
+async function insert(item) {
+  const tmp = { ...item, id: 'local-' + Date.now() + Math.random().toString(36).slice(2, 6) };
+  S.items.push(tmp); setPref('cache', S.items); render();
   try {
     const [row] = await db('POST', 'mand_items', { ...item, list_key: cfg().k });
     S.items = S.items.map(i => i.id === tmp.id ? row : i); setPref('cache', S.items);
+    Live.ping();
   } catch { Q.push({ t: 'add', item }); setOffline(true); }
 }
 
+/* ------------------------------------------------------------ sync */
+let refreshing = false;
 async function refresh() {
-  if (!cfg()) return;
-  await Q.flush();
+  if (!cfg() || refreshing) return;
+  refreshing = true;
   try {
-    const rows = await db('GET', 'mand_items?select=id,name,name_nl,qty,unit,aisle,recipe,estimated,added_at&order=added_at.asc&limit=1000');
-    S.items = rows; S.error = null; setPref('cache', rows); setOffline(false);
+    await Q.flush();
+    const [rows, recs] = await Promise.all([
+      db('GET', 'mand_items?select=id,name,name_nl,qty,unit,aisle,recipe,estimated,added_at&order=added_at.asc&limit=1000'),
+      db('GET', 'mand_recipes?select=mise_id,title,data,updated_at&order=updated_at.desc&limit=200').catch(e => { if (e.missing) { S.recipesMissing = true; return null; } throw e; }),
+    ]);
+    S.items = rows; setPref('cache', rows);
+    if (recs) { S.recipes = recs; setPref('recipes', recs); }
+    S.error = null; setOffline(false);
   } catch (e) {
     if (/Failed to fetch|NetworkError|Load failed/.test(e.message) || !navigator.onLine) setOffline(true);
     else S.error = e.message;
-  }
-  if (!document.querySelector('.sheet-wrap') && document.activeElement?.id !== 'addname') render();
+  } finally { refreshing = false; }
+  if (!document.querySelector('.sheet-wrap, .cook') && document.activeElement?.id !== 'addname') renderView();
 }
-function setOffline(v) { if (S.offline !== v) { S.offline = v; if (!document.querySelector('.sheet-wrap')) render(); } }
+function setOffline(v) { if (S.offline !== v) { S.offline = v; if (!document.querySelector('.sheet-wrap, .cook')) renderView(); } }
 
 /* ------------------------------------------------------------ store picker + aisle order */
 function pickStore() {
@@ -338,54 +503,266 @@ function editOrder() {
   });
 }
 
-/* ------------------------------------------------------------ settings */
+/* ------------------------------------------------------------ recipes (sent from Mise; cookable offline) */
+const recipe = id => S.recipes.find(r => r.mise_id === id);
+const scaleOf = d => { const u = d.user_servings; if (!u) return 1; return d.servings ? u / d.servings : u; };
+const ingMap = d => { const m = {}; (d.ingredient_groups || []).forEach(g => g.items.forEach(i => (m[i.id] = i))); return m; };
+function stepHTML(d, text, scale) {
+  const m = ingMap(d);
+  return esc(text).replace(/\{([\w-]+)\}/g, (_, id) => { const it = m[id]; if (!it) return ''; const a = amount(it, scale); return a ? `<b>${esc(a)}</b> ${esc(it.name)}` : esc(it.name); });
+}
+const stepPlain = (d, text, scale) => { const el = document.createElement('div'); el.innerHTML = stepHTML(d, text, scale); return el.textContent; };
+const stepUses = (d, text) => { const m = ingMap(d), out = []; for (const [, id] of text.matchAll(/\{([\w-]+)\}/g)) if (m[id] && !out.includes(m[id])) out.push(m[id]); return out; };
+const mins = m => { if (!m) return ''; const h = Math.floor(m / 60), r = Math.round(m % 60); return h ? `${h} h${r ? ' ' + r + ' min' : ''}` : `${r} min`; };
+const mmss = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function videoLink(d, t) {
+  const u = d.source?.url; if (!u || t == null) return null;
+  try { const url = new URL(u); if (d.source.youtube || /youtu/.test(url.host)) { url.searchParams.set('t', Math.floor(t) + 's'); return url.toString(); } } catch {}
+  return u;
+}
+
+function viewRecipes() {
+  $app.innerHTML = `${header('recipes')}
+    ${S.recipes.length ? `<ul class="rlist">${S.recipes.map(r => { const d = r.data || {};
+      return `<li><a href="#/r/${encodeURIComponent(r.mise_id)}"><span class="rtile" style="background:${tile(r.title)}">${esc((r.title || '?').trim()[0].toUpperCase())}</span>
+        <span class="grow"><span class="t">${esc(r.title)}</span><span class="m">${esc([mins(d.total_min), d.servings ? (d.user_servings && d.servings ? d.user_servings : d.servings) + ' servings' : ''].filter(Boolean).join(' · '))}</span></span></a></li>`; }).join('')}</ul>
+      <p class="muted small center-note">Recipes you send from Mise appear here, and open even without internet.</p>`
+    : `<div class="empty"><b>No recipes yet</b><p class="muted">Use “Send to Mand” in Mise.</p></div>`}`;
+  bindHeader();
+}
+const TILE = ['#E8A63A', '#CF5236', '#9CC167', '#22403A', '#6C8EAD', '#B5838D'];
+const tile = s => TILE[[...String(s || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % TILE.length];
+
+function viewRecipe(id) {
+  const r = recipe(id);
+  if (!r) { $app.innerHTML = `${header('recipes')}<div class="empty"><b>Recipe not found</b><p class="muted">It may have been removed.</p></div>`; bindHeader(); return; }
+  const d = r.data || {}, scale = scaleOf(d), src = d.source || {};
+  const sv = d.user_servings && d.servings ? d.user_servings : d.servings;
+  $app.innerHTML = `
+    <div class="bar"><a class="icon-btn" href="#/recipes" aria-label="Back">${ICON.back}</a><div class="bar-title">${esc(r.title)}</div>
+      <button class="icon-btn" id="rmore" aria-label="Remove from Mand">${ICON.trash}</button></div>
+    <h1 class="rtitle">${esc(r.title)}</h1>
+    ${d.original_title ? `<p class="muted orig">${esc(d.original_title)}</p>` : ''}
+    <p class="facts">${esc([mins(d.total_min), sv ? sv + ' servings' : '', d.cuisine].filter(Boolean).join(' · '))}${src.url ? ` · <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.site || 'Source')} ↗</a>` : ''}</p>
+    <h2 class="sec">Ingredients</h2>
+    ${(d.ingredient_groups || []).map(g => `${g.name ? `<h3 class="sub-sec">${esc(g.name)}</h3>` : ''}<ul class="ing">${g.items.map(it => `<li><span class="q">${esc(amount(it, scale))}</span><span>${esc(it.name)}${it.prep ? `<span class="muted">, ${esc(it.prep)}</span>` : ''}</span></li>`).join('')}</ul>`).join('')}
+    <h2 class="sec">Steps</h2>
+    <ol class="rsteps">${(d.steps || []).map(s => `<li>${s.section ? `<span class="sec-l">${esc(s.section)}</span>` : ''}${stepHTML(d, s.text, scale)}</li>`).join('')}</ol>
+    ${d.tips?.length ? `<h2 class="sec">Tips</h2><ul class="tips">${d.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    <div class="cookbar"><button class="btn primary wide big" id="cook">${ICON.cook}Start cooking</button></div>`;
+  document.getElementById('cook').onclick = () => startCook(r);
+  document.getElementById('rmore').onclick = () => {
+    if (!confirm(`Remove “${r.title}” from Mand? It stays in Mise.`)) return;
+    S.recipes = S.recipes.filter(x => x.mise_id !== id); setPref('recipes', S.recipes);
+    Q.push({ t: 'rdel', id }); Q.flush();
+    location.hash = '#/recipes';
+  };
+}
+
+/* ------------------------------------------------------------ cook mode (same flow as Mise) */
+const SPEECH = { on: pref('cook.read', false) };
+function speakable(t) {
+  return String(t).replace(/(\d)\s*½/g, '$1 and a half').replace(/½/g, 'half').replace(/(\d)\s*¼/g, '$1 and a quarter').replace(/¼/g, 'a quarter')
+    .replace(/(\d)\s*¾/g, '$1 and three quarters').replace(/¾/g, 'three quarters').replace(/⅓/g, 'a third').replace(/⅔/g, 'two thirds')
+    .replace(/(\d)\s*–\s*(\d)/g, '$1 to $2').replace(/≈/g, 'about ').replace(/\btbsp\b/g, 'tablespoons').replace(/\btsp\b/g, 'teaspoons')
+    .replace(/(\d)\s?kg\b/g, '$1 kilograms').replace(/(\d)\s?g\b/g, '$1 grams').replace(/(\d)\s?ml\b/g, '$1 millilitres')
+    .replace(/(\d)\s?l\b/g, '$1 litres').replace(/°\s?C\b/g, ' degrees');
+}
+function say(text) {
+  if (!('speechSynthesis' in window) || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(speakable(text));
+  const vs = speechSynthesis.getVoices().filter(v => /^en[-_]/i.test(v.lang));
+  const score = v => (/premium|enhanced/i.test(v.name) ? 4 : 0) + (/en[-_](GB|IE|IN)/i.test(v.lang) ? 2 : 0) + (v.localService ? 1 : 0);
+  const v = vs.sort((a, b) => score(b) - score(a))[0]; if (v) u.voice = v;
+  u.lang = v?.lang || 'en-GB'; u.rate = 0.96; speechSynthesis.speak(u);
+}
+const hush = () => { try { speechSynthesis.cancel(); } catch {} };
+let audioCtx = null, cookWake = null;
+function beep() {
+  if (!audioCtx) return; const t0 = audioCtx.currentTime;
+  for (let k = 0; k < 3; k++) { const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = t0 + k * .32;
+    o.frequency.value = k === 2 ? 1175 : 880; o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.35, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .26); o.start(t); o.stop(t + .3); }
+}
+
+function startCook(r) {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
+  const saved = pref('cook.' + r.mise_id, null), n = (r.data.steps || []).length;
+  if (saved && saved.idx > 0 && saved.idx < n && Date.now() - saved.at < 12 * 3600e3) {
+    sheet('Pick up where you left off?', `<p class="muted">You were on step ${saved.idx + 1} of ${n}.</p>
+      <div class="col"><button class="btn primary wide" id="cont">Continue at step ${saved.idx + 1}</button><button class="btn ghost wide" id="over">Start over</button></div>`, (w, close) => {
+      w.querySelector('#cont').onclick = () => { close(); openCook(r, saved.idx); };
+      w.querySelector('#over').onclick = () => { close(); ['used.', 'ready.'].forEach(k => localStorage.removeItem('mand.' + k + r.mise_id)); openCook(r, -1); };
+    });
+    return;
+  }
+  openCook(r, -1);
+}
+
+function openCook(r, start) {
+  const d = r.data, steps = d.steps || [], n = steps.length, scale = scaleOf(d);
+  let idx = start, size = pref('cook.size', 1);
+  const ready = new Set(pref('ready.' + r.mise_id, [])), used = new Set(pref('used.' + r.mise_id, []));
+  let timer = null;   // {step, end, paused, left, done, ring}
+  const el = document.createElement('div');
+  el.className = 'cook'; document.body.appendChild(el); document.body.classList.add('cooking');
+  (async () => { try { if ('wakeLock' in navigator) cookWake = await navigator.wakeLock.request('screen'); } catch {} })();
+  const screenText = () => {
+    if (idx === -1) return 'Get everything ready. ' + d.ingredient_groups.flatMap(g => g.items.map(it => [amount(it, scale), it.name].filter(Boolean).join(' '))).join('. ') + '.';
+    if (idx === n) return 'Done. Enjoy your meal!';
+    const s = steps[idx];
+    return `${s.section ? s.section + '. ' : ''}Step ${idx + 1}. ${stepPlain(d, s.text, scale)}${s.minutes ? ` There's a ${mins(s.minutes)} timer for this step.` : ''}`;
+  };
+  const timerHTML = () => {
+    const s = steps[idx];
+    if (!timer || timer.step !== idx) return `<div class="tc-time">${mmss(s.minutes * 60)}</div><button class="btn primary" data-t="start">${ICON.timer}Start timer</button>`;
+    if (timer.done) return `<div class="tc-time">Time's up</div><div class="row"><button class="btn ghost" data-t="add">+1 min</button><button class="btn primary" data-t="stop">Stop</button></div>`;
+    return `<div class="tc-time" id="live">${mmss((timer.paused ? timer.left : timer.end - Date.now()) / 1000)}</div><div class="row">
+      <button class="btn ghost icon-only" data-t="${timer.paused ? 'resume' : 'pause'}">${timer.paused ? ICON.play : ICON.pause}</button>
+      <button class="btn ghost" data-t="add">+1 min</button><button class="btn ghost" data-t="stop">Cancel</button></div>`;
+  };
+  const tick = () => {
+    if (!el.isConnected) return;
+    if (timer && !timer.done && !timer.paused && Date.now() >= timer.end) {
+      timer.done = true; beep(); navigator.vibrate?.([400, 200, 400]);
+      let k = 0; timer.ring = setInterval(() => { beep(); if (++k > 40) clearInterval(timer.ring); }, 3000);
+      if (timer.step === idx) draw(); else toast(`Step ${timer.step + 1} timer is done`, 8000, { label: 'Go', run: () => { idx = timer.step; draw(); } });
+    }
+    const live = el.querySelector('#live'); if (live && timer) live.textContent = mmss((timer.paused ? timer.left : timer.end - Date.now()) / 1000);
+    setTimeout(tick, 500);
+  };
+  const draw = () => {
+    el.style.setProperty('--cook-size', size);
+    const segs = Array.from({ length: n }, (_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'now' : ''}"></i>`).join('');
+    let body, nav;
+    if (idx === -1) {
+      const total = d.ingredient_groups.reduce((a, g) => a + g.items.length, 0);
+      body = `<h2>Get everything ready</h2><p class="muted">Set things out and tick them off. ${ready.size}/${total}</p>
+        ${d.ingredient_groups.map(g => `${g.name ? `<h3 class="sub-sec">${esc(g.name)}</h3>` : ''}<ul class="ready">${g.items.map(it => `<li data-r="${esc(it.id)}" class="${ready.has(it.id) ? 'done' : ''}"><span class="tick"></span><span class="grow"><b>${esc(amount(it, scale))}</b> ${esc(it.name)}</span></li>`).join('')}</ul>`).join('')}`;
+      nav = `<button class="btn primary wide big" data-go="next">Start cooking</button>`;
+    } else if (idx === n) {
+      body = `<div class="finish"><div class="empty-mark">${ICON.check}</div><h2>Done. Enjoy!</h2></div>`;
+      nav = `<button class="btn ghost" data-go="prev">Back</button><button class="btn primary" data-go="close">Close</button>`;
+    } else {
+      const s = steps[idx], uses = stepUses(d, s.text), v = videoLink(d, s.t), next = steps[idx + 1];
+      body = `${s.section ? `<div class="section">${esc(s.section)}</div>` : ''}<div class="txt">${stepHTML(d, s.text, scale)}</div>
+        ${uses.length ? `<div class="uses">${uses.map(u => `<button class="chip use ${used.has(u.id) ? 'on' : ''}" data-use="${esc(u.id)}"><span class="ck"></span><b>${esc(amount(u, scale))}</b> ${esc(u.name)}</button>`).join('')}</div>` : ''}
+        ${s.minutes ? `<div class="timer-card ${timer?.step === idx && timer.done ? 'ringing' : ''}">${timerHTML()}</div>` : ''}
+        ${v ? `<a class="pill" href="${esc(v)}" target="_blank" rel="noopener noreferrer">${ICON.play}Watch this step (${mmss(s.t)})</a>` : ''}
+        ${next ? `<div class="next-up"><span>Next</span>${esc(stepPlain(d, next.text, scale))}</div>` : ''}`;
+      nav = `<button class="btn ghost" data-go="prev">Back</button><button class="btn primary" data-go="next">${idx === n - 1 ? 'Finish' : 'Next step'}</button>`;
+    }
+    el.innerHTML = `<div class="top"><button class="icon-btn" data-go="close" aria-label="Close">${ICON.close}</button>
+        <div class="step-count">${idx === -1 ? 'Get ready' : idx === n ? 'Done' : `Step ${idx + 1} <span>of ${n}</span>`}</div>
+        ${'speechSynthesis' in window ? `<button class="icon-btn speak ${SPEECH.on ? 'on' : ''}" data-go="read" aria-label="Read aloud">${ICON.speaker}</button>` : ''}
+        <button class="icon-btn" data-go="size" aria-label="Text size">${ICON.text}</button></div>
+      <div class="segs">${segs}</div><div class="body">${body}</div><div class="nav">${nav}</div>`;
+    if (idx >= 0 && idx < n) setPref('cook.' + r.mise_id, { idx, at: Date.now() });
+    if (SPEECH.on) say(screenText());
+  };
+  el.addEventListener('click', e => {
+    const g = e.target.closest('[data-go]'), t = e.target.closest('[data-t]'), u = e.target.closest('[data-use]'), rd = e.target.closest('[data-r]');
+    if (rd) { const id = rd.dataset.r; ready.has(id) ? ready.delete(id) : ready.add(id); setPref('ready.' + r.mise_id, [...ready]); draw(); return; }
+    if (u) { const id = u.dataset.use; used.has(id) ? used.delete(id) : used.add(id); setPref('used.' + r.mise_id, [...used]); u.classList.toggle('on', used.has(id)); return; }
+    if (t) {
+      const a = t.dataset.t, s = steps[idx];
+      if (a === 'start') { if (timer?.ring) clearInterval(timer.ring); timer = { step: idx, end: Date.now() + s.minutes * 60e3, paused: false, left: 0, done: false }; }
+      if (a === 'pause') { timer.left = timer.end - Date.now(); timer.paused = true; }
+      if (a === 'resume') { timer.end = Date.now() + timer.left; timer.paused = false; }
+      if (a === 'add') { if (timer.done) { clearInterval(timer.ring); timer.done = false; timer.end = Date.now() + 60e3; } else if (timer.paused) timer.left += 60e3; else timer.end += 60e3; }
+      if (a === 'stop') { clearInterval(timer?.ring); timer = null; }
+      draw(); return;
+    }
+    if (!g) return;
+    const a = g.dataset.go;
+    if (a === 'next' && idx < n) { idx++; draw(); }
+    if (a === 'prev' && idx > -1) { idx--; draw(); }
+    if (a === 'close') close();
+    if (a === 'size') { size = size >= 1.3 ? 0.85 : Math.round((size + 0.15) * 100) / 100; setPref('cook.size', size); el.style.setProperty('--cook-size', size); }
+    if (a === 'read') { SPEECH.on = !SPEECH.on; setPref('cook.read', SPEECH.on); g.classList.toggle('on', SPEECH.on); if (SPEECH.on) say(screenText()); else hush(); }
+  });
+  let x0 = null, y0 = null;
+  el.addEventListener('touchstart', e => { if (e.target.closest('.timer-card')) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchend', e => {
+    if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (dx < 0 && idx < n) idx++; else if (dx > 0 && idx > -1) idx--; draw(); }
+  });
+  function close() {
+    clearInterval(timer?.ring); hush(); el.remove(); document.body.classList.remove('cooking');
+    if (idx === n) ['cook.', 'used.', 'ready.'].forEach(k => localStorage.removeItem('mand.' + k + r.mise_id));
+    try { cookWake?.release(); } catch {} cookWake = null;
+  }
+  el._close = close;
+  draw(); tick();
+}
+
+/* ------------------------------------------------------------ settings (only what belongs to Mand) */
 function settings() {
   const c = cfg(), join = `${location.origin}${location.pathname}#join=${codeOf(c)}`;
   sheet('Settings', `
-    <div class="opt"><div class="grow"><b>Dutch names</b><div class="muted small">komijn, koriander… with English underneath</div></div>
+    <div class="opt"><div class="grow"><b>Dutch names</b><div class="muted small">Dutch first, English underneath</div></div>
       <button class="switch ${nl() ? 'on' : ''}" id="dutch" role="switch" aria-checked="${nl()}"></button></div>
-    <div class="opt"><div class="grow"><b>Add a device</b><div class="muted small">Scan with the other phone's camera. Anyone with this code can see and change the list.</div></div></div>
-    <div class="qr" id="qr"></div>
-    <button class="btn ghost wide" id="cplink">Copy link</button>
-    <div class="opt"><div class="grow"><b>Connect Mise</b><div class="muted small">Copy this, then paste it in Mise on the Mac: Settings → Shopping list app.</div></div>
+    <div class="opt"><div class="grow"><b>Connect Mise</b><div class="muted small">Paste in Mise on the Mac: Settings → Shopping list app</div></div>
       <button class="btn primary" id="cpcode">Copy code</button></div>
-    <div class="opt"><div class="grow"><b>Clear the list</b><div class="muted small">Removes everything on it</div></div><button class="btn ghost danger" id="clear">Clear</button></div>
-    <div class="opt"><div class="grow"><b>Database setup</b><div class="muted small">The SQL to run once in Supabase</div></div><button class="btn ghost" id="sqlb">Show</button></div>
-    <div class="opt"><div class="grow"><b>Leave this list</b><div class="muted small">Only on this device; the list stays in Supabase</div></div><button class="btn ghost danger" id="leave">Leave</button></div>`, (w, close) => {
-    try { const q = qrcode(0, 'M'); q.addData(join); q.make(); w.querySelector('#qr').innerHTML = q.createSvgTag({ cellSize: 5, margin: 2, scalable: true }); } catch {}
-    w.querySelector('#dutch').onclick = e => { setPref('dutch', !nl()); e.currentTarget.classList.toggle('on', nl()); render(); };
+    <details class="opt-d"><summary><b>Add a device</b><span class="muted small">Scan with the other phone. Anyone with this code can see and change the list.</span></summary>
+      <div class="qr" id="qr"></div><button class="btn ghost wide" id="cplink">Copy link</button></details>
+    <div class="opt"><div class="grow"><b>Clear the list</b></div><button class="btn ghost danger" id="clear">Clear</button></div>
+    <div class="opt"><div class="grow"><b>Leave this list</b><div class="muted small">Only on this phone</div></div><button class="btn ghost danger" id="leave">Leave</button></div>
+    ${S.recipesMissing ? `<div class="opt"><div class="grow"><b>Update the database</b><div class="muted small">Needed for Recipes</div></div><button class="btn primary" id="sqlb">Show</button></div>` : ''}`, (w, close) => {
+    const d = w.querySelector('details');
+    d.addEventListener('toggle', () => { if (d.open && !w.querySelector('#qr svg')) { try { const q = qrcode(0, 'M'); q.addData(join); q.make(); w.querySelector('#qr').innerHTML = q.createSvgTag({ cellSize: 5, margin: 2, scalable: true }); } catch {} } });
+    w.querySelector('#dutch').onclick = e => { setPref('dutch', !nl()); e.currentTarget.classList.toggle('on', nl()); renderView(); };
     w.querySelector('#cplink').onclick = () => copy(join);
     w.querySelector('#cpcode').onclick = () => copy(codeOf(c));
-    w.querySelector('#sqlb').onclick = () => { close(); setTimeout(() => showSQL(), 160); };
+    w.querySelector('#sqlb')?.addEventListener('click', () => { close(); setTimeout(() => showSQL(), 160); });
     w.querySelector('#clear').onclick = async () => {
       if (!confirm('Remove everything from the list?')) return;
-      try { await db('DELETE', 'mand_items?id=not.is.null'); S.items = []; setPref('cache', []); close(); render(); }
+      try { await db('DELETE', 'mand_items?id=not.is.null'); S.items = []; setPref('cache', []); Live.ping(); close(); renderView(); }
       catch (e) { toast(e.message, 4000); }
     };
     w.querySelector('#leave').onclick = () => {
-      if (!confirm('Leave this list on this device? You can join again with the link from another device.')) return;
-      ['cfg', 'cache', 'queue'].forEach(k => localStorage.removeItem('mand.' + k)); close(); start();
+      if (!confirm('Leave this list on this phone? You can join again with the link from another device.')) return;
+      Live.close();
+      Object.keys(localStorage).filter(k => k.startsWith('mand.')).forEach(k => localStorage.removeItem(k));
+      close(); start();
     };
   });
 }
 
-/* ------------------------------------------------------------ boot */
-async function start() {
+/* ------------------------------------------------------------ routing + boot */
+function renderView() {
+  if (!cfg()) return viewSetup();
+  const v = view();
+  if (v === 'recipe') return viewRecipe(decodeURIComponent(location.hash.slice(4)));
+  if (v === 'recipes') return viewRecipes();
+  return render();
+}
+function start() {
   const m = location.hash.match(/#join=([\w-]+)/);
   if (m) {
     const c = parseCode(m[1]);
     history.replaceState(null, '', location.pathname);
-    if (c) { setPref('cfg', c); toast('Joined the list ✓'); }
+    if (c) { if (cfg()?.k !== c.k) Object.keys(localStorage).filter(k => /^mand\.(cache|queue|recipes|bought)$/.test(k)).forEach(k => localStorage.removeItem(k)); setPref('cfg', c); toast('Joined the list ✓'); }
     else toast('That join link is not valid', 4000);
   }
   if (!cfg()) return viewSetup();
-  render();
+  S.items = pref('cache', []); S.recipes = pref('recipes', []);
+  renderView();
   refresh();
+  Live.open();
 }
-window.addEventListener('hashchange', () => { if (location.hash.startsWith('#join=')) start(); });
-window.addEventListener('online', () => refresh());
-window.addEventListener('offline', () => setOffline(true));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
-setInterval(() => { if (document.visibilityState === 'visible' && cfg()) refresh(); }, 15000);
+window.addEventListener('hashchange', () => {
+  if (location.hash.startsWith('#join=')) return start();
+  document.querySelector('.cook')?._close?.();
+  window.scrollTo(0, 0); renderView();
+});
+window.addEventListener('online', () => { refresh(); Live.open(); });
+window.addEventListener('offline', () => { setOffline(true); Live.close(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { refresh(); Live.open(); } else Live.close();   // no socket in the background
+});
+setInterval(() => { if (document.visibilityState === 'visible' && cfg() && !Live.joined) refresh(); }, 15000);   // live sync replaces polling when connected
+setInterval(() => { if (document.visibilityState === 'visible' && cfg() && Live.joined) refresh(); }, 120000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 start();
