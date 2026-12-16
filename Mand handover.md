@@ -1,0 +1,48 @@
+# Mand — handover
+
+**What it is:** a shopping-list PWA (“mand” = basket). Mise sends a recipe's shopping list to it; in the supermarket the list is grouped in the store's walking order, and ticking an item removes it from the database (with Undo). Works away from home and offline.
+
+Version **1.0** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+
+## First-time setup
+1. **Supabase** (Qorvexa's project, which also holds Morsel's sync): SQL Editor → paste `supabase/setup.sql` → Run. It only creates `mand_items` and `mand_list_key()`; it never touches `gym_data` or `morsel_*`. Safe to run twice.
+2. **Publish:**
+   ```bash
+   cd ~/Downloads/Projects/Mand
+   git init -b main && git add -A && git commit -m "Mand 1.0"
+   gh repo create non-creative/mand --public --source . --push
+   gh api -X POST repos/non-creative/mand/pages -f "source[branch]=main" -f "source[path]=/"
+   ```
+   (Without `gh`: create the public repo `mand` on github.com under non-creative, `git remote add origin https://github.com/non-creative/mand.git && git push -u origin main`, then Settings → Pages → Deploy from branch `main` / root.)
+3. **iPhone:** open the address in Safari → Share → **Add to Home Screen** → open Mand from the Home Screen → **Start a new list**: Project URL + anon public key (Supabase → Project Settings → API). Set it up inside the Home Screen app — iOS keeps Home Screen web apps' storage separate from Safari.
+4. **Mise:** in Mand → Settings → **Copy code** → paste in Mise on the Mac: Settings → Shopping list app. (Universal Clipboard carries it from iPhone to Mac.)
+5. **More devices:** Mand → Settings → Add a device (QR / link with `#join=`).
+
+## Publish an update
+```bash
+cd ~/Downloads/Projects/Mand && git add -A && git commit -m "Describe the change" && git push
+```
+Bump `CACHE` in `sw.js` (`mand-v1` → `mand-v2`) when the app shell changes.
+
+## Security
+- Table `mand_items` has **forced row-level security**: a row is visible/changeable only when its `list_key` equals the `x-list-key` request header (≥ 32 chars). The list key is 256 random bits made on the device. The anon key is public by design and gives access to nothing on its own. Verified on Postgres 16: other lists invisible, cross-list inserts refused, no-key/short-key refused, `gym_data` untouched, setup idempotent.
+- (Morsel/Qorvexa tables still allow anon full access — see Morsel's handover “Sign-in for sync”. Mand doesn't share that weakness.)
+- The connect code / join link (`{u, a, k}` base64url) **is** the list's password: anyone with it can read and change the list. “Leave this list” only forgets it on that device.
+- Strict CSP (`connect-src https://*.supabase.co`, no inline scripts), all text escaped, Supabase URL must match `https://<ref>.supabase.co`, column length/number checks in the table.
+- Shared origin `nikhilkunnath.online`: storage keys are `mand.*`, service-worker caches `mand-*`, and only those are ever deleted.
+
+## App
+- `index.html`, `app.js`, `style.css`, `sw.js` (offline shell), `manifest.webmanifest`, `icons/`, `vendor/qrcode.js` (qrcode-generator 1.4.4, MIT), `supabase/setup.sql`.
+- List grouped by aisle in the chosen store's order: **Any store, Albert Heijn, Jumbo, Lidl, Aldi, Dirk, Plus, Toko**. These are *typical* walking orders (every branch differs); each store's order can be edited (↑/↓) and is remembered per device (`mand.order.<store>`).
+- Dutch names on by default (Dutch product + aisle names, English underneath).
+- Tick → crossed out → disappears; deleted from Supabase after 5 s unless Undo. Leaving the page commits pending ticks.
+- Add items by hand: “2 red onions”, “500 g rice”, “melk” → aisle guessed from English/Dutch keywords.
+- Offline: list cached in `mand.cache`; adds/deletes queued in `mand.queue` and replayed when back online. Refreshes every 15 s while open and when reopened.
+- Settings: Dutch names, Add a device (QR + link), Connect Mise (copy code), Clear the list, Database setup (SQL), Leave this list.
+
+## Data shape (`mand_items`)
+`id uuid, list_key text, name, name_nl, qty numeric, unit, aisle (one of Mise's 15 aisles), recipe (titles joined with " · "), estimated bool, added_at`.
+
+## Ideas
+- Real-time updates between two phones shopping together (needs Supabase Realtime with a broadcast channel per list key).
+- Per-branch layouts (“AH Jodenbreestraat”).
