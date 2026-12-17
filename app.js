@@ -700,7 +700,7 @@ function viewRecipes() {
     : `<div class="empty"><b>No recipes yet</b><p class="muted">Use “Send to Mand” in Mise.</p></div>`}`;
   bindHeader();
 }
-const TILE = ['#E8A63A', '#CF5236', '#9CC167', '#22403A', '#6C8EAD', '#B5838D'];
+const TILE = ['#3F6B57', '#506A92', '#8B6B45', '#6D5A86', '#3D7380', '#8A5757'];
 const tile = s => TILE[[...String(s || '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % TILE.length];
 
 function viewRecipe(id) {
@@ -805,7 +805,7 @@ function openCook(r, start) {
       side = uses.length ? `<div class="side"><div class="uses">${uses.map(u => `<button class="chip use ${used.has(u.id) ? 'on' : ''}" data-use="${esc(u.id)}"><span class="ck"></span><b>${esc(amount(u, scale))}</b> ${esc(u.name)}</button>`).join('')}</div></div>` : '';
       body = `${s.section ? `<div class="section">${esc(s.section)}</div>` : ''}<div class="txt">${stepHTML(d, s.text, scale)}</div>
         ${v ? `<a class="watch" href="${esc(v)}" target="_blank" rel="noopener noreferrer">${ICON.play}${mmss(s.t)}</a>` : ''}
-        ${next ? `<div class="next-up"><span>Next</span>${esc(stepPlain(d, next.text, scale))}</div>` : ''}`;
+        ${next ? `<div class="next-up"><span>Next</span><p>${esc(stepPlain(d, next.text, scale))}</p></div>` : ''}`;
       nav = `<button class="btn ghost" data-go="prev">Back</button><button class="btn primary" data-go="next">${idx === n - 1 ? 'Finish' : 'Next'}</button>`;
     }
     el.innerHTML = `<div class="top"><button class="icon-btn" data-go="close" aria-label="Close">${ICON.close}</button>

@@ -2,7 +2,12 @@
 
 **What it is:** a shopping-list PWA (“mand” = basket). Mise sends a recipe's shopping list to it; in the supermarket the list is grouped in the store's walking order, and ticking an item removes it from the database (with Undo). Works away from home and offline.
 
-Version **1.4** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+Version **1.5** · 17 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+
+## What's new in 1.5 — fresh look (2.0 design, shared with Mise)
+- Same base as Mise 1.7 (cool neutral page, white surfaces, no outlines, no gradients, rounded titles, sentence case, pill controls, translucent bars). **Mand's colour is Delft blue** (`--brand #2453D6`; `#6B95FF` in dark mode).
+- Each aisle is now a heading (blue number, name, count, store zone) above its items grouped on one rounded white surface with inset separators. Ticks, Shop progress, Not found and Bought today follow the same style. The add bar is a pill field with a round + button.
+- The CSS is a “2.0 design” block at the end of `style.css`. Service-worker cache is `mand-v6`.
 
 ## What's new in 1.4 — Not found
 - Swipe an item left → **Not found** (next to Edit). It leaves the list and goes to a **Not found** section at the bottom (count, Put back, Clear). It's synced between phones through the new column `mand_items.missing`, so **run the setup SQL again** (Settings → Database setup; it only adds the column). Without the column Mand says so instead of failing silently.

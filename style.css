@@ -1,11 +1,13 @@
 :root {
-  --bg: #FAF7F2; --card: #FFFFFF; --text: #1D1B18; --muted: #77726A; --faint: #A8A298; --line: #E9E4DB; --soft: #F2EEE7;
-  --brand: #C94F33; --brand-ink: #FFFFFF; --ok: #2F7A4F; --pad: 18px; --tap: 48px;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif; color-scheme: light;
+  /* 2.0: same base as Mise, Delft blue as Mand's colour */
+  --bg: #F2F3F1; --card: #FFFFFF; --text: #15171A; --muted: #686D72; --faint: #A2A6AA; --line: #E6E8E5; --soft: #E8EAE7; --fill: #F1F2F0;
+  --brand: #2453D6; --brand-ink: #FFFFFF; --brand-tint: #E4EBFC; --accent: #D7382A; --ok: #1F8A4C; --pad: 18px; --tap: 48px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --display: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #141311; --card: #1C1B18; --text: #F1EDE6; --muted: #9C968C; --faint: #6E695F; --line: #2C2A26; --soft: #24221E;
-    --brand: #E8775C; --brand-ink: #1B0F0B; color-scheme: dark; }
+  :root { --bg: #000000; --card: #17181A; --text: #F3F4F5; --muted: #9A9FA5; --faint: #63676C; --line: #26282B; --soft: #222427; --fill: #1D1F21;
+    --brand: #6B95FF; --brand-ink: #071230; --brand-tint: #151F38; --accent: #FF5A47; --ok: #3CC873; color-scheme: dark; }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
@@ -297,3 +299,120 @@ body.has-island .cook { padding-top: calc(env(safe-area-inset-top) + 52px); }
 .missing li { display: flex; align-items: center; gap: 10px; min-height: 52px; border-bottom: 1px solid var(--line); color: var(--muted); }
 .missing .grow { flex: 1; }
 .missing .put { font-size: 14px; font-weight: 600; color: var(--brand); background: none; padding: 8px 0; }
+
+
+/* ================================================================ 2.0 design (matches Mise 2.0) */
+h1, h2, h3, .brand, .count, .tc-time { font-family: var(--display); }
+h1, h2, h3 { font-weight: 700; letter-spacing: -0.02em; }
+:focus-visible { outline: 2.5px solid var(--text); outline-offset: 2px; }
+.err { color: var(--accent); }
+.bar { background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px); }
+.brand { font-size: 22px; font-weight: 800; }
+.brand img { width: 32px; height: 32px; border-radius: 9px; }
+.icon-btn { border-radius: 50%; }
+.store-btn { background: var(--card); height: 38px; border-radius: 999px; }
+.btn { border-radius: 999px; padding: 0 20px; }
+.btn.ghost { border: 0; background: var(--soft); }
+.btn.small, .btn.big { border-radius: 999px; }
+.btn.danger { color: var(--accent); }
+.btn:active { transform: scale(.97); }
+.status { border-radius: 16px; }
+
+.tabs { border-radius: 999px; padding: 4px; }
+.tabs a { border-radius: 999px; height: 38px; line-height: 38px; }
+.tabs a.on { box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.mini-seg { border-radius: 999px; padding: 3px; }
+.mini-seg button { border-radius: 999px; }
+.mini-seg button.on { box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.summary { margin: 10px 0 6px; }
+.summary .count { font-size: 34px; font-weight: 800; letter-spacing: -0.03em; }
+#shop.btn.ghost { background: var(--card); }
+
+/* aisles: a heading, then the items grouped on one rounded surface */
+.aisle { margin-top: 22px; }
+.aisle h2 { align-items: center; gap: 9px; text-transform: none; letter-spacing: -0.01em; font-size: 17px; font-weight: 700; color: var(--text); margin: 0 4px 8px; }
+.aisle h2 .n { background: var(--brand); color: var(--brand-ink); min-width: 24px; height: 24px; border-radius: 12px; font-size: 12.5px; font-family: var(--font); font-weight: 700; }
+.aisle h2 .cnt, .missing h2 .cnt { border: 0; background: var(--soft); color: var(--muted); font-family: var(--font); font-weight: 600; height: 22px; min-width: 22px; border-radius: 11px; font-size: 12px; }
+.aisle h2 .zone { font-family: var(--font); font-size: 13px; color: var(--muted); }
+.aisle ul { background: var(--card); border-radius: 20px; overflow: hidden; }
+.aisle li { border-bottom: 0; }
+.aisle li .row-in { background: var(--card); padding: 12px 16px; min-height: 62px; }
+.aisle li + li .row-in::before { content: ""; position: absolute; top: 0; left: 58px; right: 0; height: 1px; background: var(--line); }
+.aisle li .name { font-size: 17px; }
+.tick { border-color: var(--faint); }
+.aisle li.done .row-in .tick, .ready li.done .tick { background: var(--brand); border-color: var(--brand); }
+.aisle li .row-acts button { background: var(--soft); }
+.aisle li .row-acts [data-miss] { background: var(--brand-tint); color: var(--brand); }
+.sparse { margin: -2px 4px 8px; color: var(--muted); }
+
+.missing { margin-top: 28px; }
+.missing h2 { text-transform: none; letter-spacing: -0.01em; font-size: 17px; font-weight: 700; color: var(--text); margin: 0 4px 8px; }
+.missing h2 .link { color: var(--brand); font-family: var(--font); }
+.missing ul { background: var(--card); border-radius: 20px; padding: 0 16px; }
+.missing li:last-child { border-bottom: 0; }
+.missing .put, .bought .put, .store-row span, .store-row .ok { color: var(--brand); }
+.bought { border-top: 0; }
+.bought ul { background: var(--card); border-radius: 20px; padding: 0 16px; }
+.bought li:last-child { border-bottom: 0; }
+
+.addbar { border-top: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px); }
+@media (min-width: 680px) { .addbar { border: 0; } }
+.addbar input { border: 0; background: var(--card); border-radius: 999px; padding: 0 18px; }
+.addbar input:focus { box-shadow: 0 0 0 2.5px var(--brand); }
+.addbar .btn.icon-only { border-radius: 50%; }
+.usuals { border-top: 0; background: transparent; }
+.uchip { border: 0; background: var(--card); border-radius: 999px; }
+.shopbar { border-top: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+.shop-progress i { background: var(--brand); }
+
+/* recipes */
+.rlist { background: var(--card); border-radius: 20px; padding: 0 16px; }
+.rlist li:last-child a { border-bottom: 0; }
+.rtile { border-radius: 14px; font-family: var(--display); font-weight: 800; }
+.rtitle { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; }
+.sec { text-transform: none; letter-spacing: -0.01em; font-family: var(--display); font-size: 18px; font-weight: 700; color: var(--text); margin: 26px 0 8px; }
+.sec-l { text-transform: none; letter-spacing: 0; font-size: 14px; }
+.ing { background: var(--card); border-radius: 20px; padding: 0 16px; }
+.ing li:last-child { border-bottom: 0; }
+.prep { background: var(--brand-tint); border-radius: 18px; padding: 12px 16px; }
+.prep b { text-transform: none; letter-spacing: 0; font-size: 13.5px; font-weight: 700; color: var(--brand); }
+.cookbar { border-top: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+
+/* setup, sheets, fields */
+.card { border: 0; border-radius: 20px; }
+.setup input, .fld input, .fld select { border: 0; background: var(--soft); border-radius: 12px; }
+.setup input:focus, .fld input:focus, .fld select:focus { box-shadow: 0 0 0 2.5px var(--brand); }
+textarea.code { border: 0; border-radius: 14px; }
+.sheet { border-radius: 28px 28px 0 0; padding-top: 18px; }
+@media (min-width: 600px) { .sheet { border-radius: 28px; } }
+.sheet-wrap { background: rgba(0,0,0,.4); }
+.store-row, .order li, .opt { border-bottom-color: var(--line); }
+.switch { background: var(--soft); }
+.switch.on { background: var(--brand); }
+#toast { border-radius: 999px; padding: 10px 12px 10px 18px; }
+
+/* cook mode (same as Mise, in Delft blue) */
+.cook .step-count { font-family: var(--display); font-size: 17px; }
+.cook .segs { gap: 5px; }
+.cook .segs i { height: 5px; border-radius: 3px; }
+.cook .section { text-transform: none; letter-spacing: 0; font-family: var(--display); font-size: 17px; font-weight: 700; color: var(--brand); }
+.cook .txt { font-weight: 500; letter-spacing: -0.02em; }
+.cook .txt b { font-weight: 750; }
+.next-up span { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 650; color: var(--muted); }
+.next-up { border-top: 0; padding: 14px 16px; background: var(--card); border-radius: 18px; }
+.chip.use { border-radius: 999px; background: var(--card); border: 0; padding: 8px 15px 8px 10px; }
+.chip.use.on { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line); }
+.chip.use.on .ck { background: var(--brand); border-color: var(--brand); }
+.cook .tbtn { border-radius: 999px; padding: 0 14px; }
+.cook .nav .btn { border-radius: 999px; }
+.cook .nav .btn.ghost { background: var(--card); }
+.cook .watch { background: var(--card); padding: 7px 12px; border-radius: 999px; color: var(--text); }
+.empty-mark { background: var(--brand-tint); color: var(--brand); }
+#island { background: #000; }
+@media (prefers-color-scheme: dark) { #island { background: #1F2124; } }
+#island.done { background: var(--accent); }
+#island .isl-acts .strong { color: var(--accent); }
+
+/* 2.0: next step clamps cleanly; add-field actions on one line on the phone */
+.next-up { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.next-up p { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
