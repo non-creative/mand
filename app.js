@@ -364,15 +364,19 @@ function render() {
     ${shop ? '' : `<div class="usuals" id="usuals" hidden></div>
     <form class="addbar" id="addform" autocomplete="off">
       <input id="addname" placeholder="Add something…" enterkeyhint="done" autocapitalize="sentences" maxlength="160">
-      <button class="btn primary icon-only" aria-label="Add">${ICON.plus}</button>
+      <button type="submit" class="btn primary icon-only" id="addbtn" aria-label="Add">${ICON.plus}</button>
     </form>`}
     ${shop ? `<div class="shopbar"><div><b>${items.length}</b> left</div><div class="shop-progress"><i style="width:${S.shopStart ? Math.round((1 - items.length / S.shopStart) * 100) : 0}%"></i></div></div>` : ''}`;
   bindHeader();
   if (keepAdd !== null) { const n = document.getElementById('addname'); n.value = keepAdd; n.focus(); }
   const form = document.getElementById('addform');
   if (form) {
-    form.onsubmit = e => { e.preventDefault(); addItem(document.getElementById('addname').value); };
     const inp = document.getElementById('addname');
+    form.onsubmit = e => { e.preventDefault(); if (!inp.value.trim()) return inp.focus(); addItem(inp.value); };
+    // + keeps the keyboard open: no blur, so iOS doesn't move the page under the finger before the tap lands
+    const btn = document.getElementById('addbtn');
+    btn.addEventListener('pointerdown', e => { if (document.activeElement === inp) e.preventDefault(); });
+    btn.addEventListener('mousedown', e => { if (document.activeElement === inp) e.preventDefault(); });
     inp.addEventListener('focus', showUsuals);
     inp.addEventListener('input', showUsuals);
     inp.addEventListener('blur', () => setTimeout(() => { const u = document.getElementById('usuals'); if (u && document.activeElement !== inp) u.hidden = true; }, 200));
@@ -626,7 +630,8 @@ async function refresh() {
   try {
     await Q.flush();
     const [rows, recs] = await Promise.all([
-      db('GET', 'mand_items?select=id,name,name_nl,qty,unit,aisle,recipe,estimated,added_at&order=added_at.asc&limit=1000'),
+      db('GET', 'mand_items?select=id,name,name_nl,qty,unit,aisle,recipe,estimated,missing,added_at&order=added_at.asc&limit=1000')
+        .catch(e => { if (!e.needSql) throw e; S.needSql = true; return db('GET', 'mand_items?select=id,name,name_nl,qty,unit,aisle,recipe,estimated,added_at&order=added_at.asc&limit=1000'); }),
       db('GET', 'mand_recipes?select=mise_id,title,data,updated_at&order=updated_at.desc&limit=200').catch(e => { if (e.missing) { S.recipesMissing = true; return null; } throw e; }),
     ]);
     S.items = rows; setPref('cache', rows);
@@ -685,8 +690,9 @@ const stepPlain = (d, text, scale) => { const el = document.createElement('div')
 const stepUses = (d, text) => { const m = ingMap(d), out = []; for (const [, id] of text.matchAll(/\{([\w-]+)\}/g)) if (m[id] && !out.includes(m[id])) out.push(m[id]); return out; };
 const mins = m => { if (!m) return ''; const h = Math.floor(m / 60), r = Math.round(m % 60); return h ? `${h} h${r ? ' ' + r + ' min' : ''}` : `${r} min`; };
 const mmss = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const safeUrl = u => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch { return ''; } };
 function videoLink(d, t) {
-  const u = d.source?.url; if (!u || t == null) return null;
+  const u = safeUrl(d.source?.url); if (!u || t == null) return null;
   try { const url = new URL(u); if (d.source.youtube || /youtu/.test(url.host)) { url.searchParams.set('t', Math.floor(t) + 's'); return url.toString(); } } catch {}
   return u;
 }
@@ -713,7 +719,7 @@ function viewRecipe(id) {
       <button class="icon-btn" id="rmore" aria-label="Remove from Mand">${ICON.trash}</button></div>
     <h1 class="rtitle">${esc(r.title)}</h1>
     ${d.original_title ? `<p class="muted orig">${esc(d.original_title)}</p>` : ''}
-    <p class="facts">${esc([mins(d.total_min), sv ? sv + ' servings' : '', d.cuisine].filter(Boolean).join(' · '))}${src.url ? ` · <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.site || 'Source')} ↗</a>` : ''}</p>
+    <p class="facts">${esc([mins(d.total_min), sv ? sv + ' servings' : '', d.cuisine].filter(Boolean).join(' · '))}${safeUrl(src.url) ? ` · <a href="${esc(safeUrl(src.url))}" target="_blank" rel="noopener noreferrer">${esc(src.site || 'Source')} ↗</a>` : ''}</p>
     ${(() => { const p = prepNotes(d); return p.length ? `<div class="prep"><b>Before you start</b>${esc(p.join('  ·  '))}</div>` : ''; })()}
     <h2 class="sec">Ingredients</h2>
     ${(d.ingredient_groups || []).map(g => `${g.name ? `<h3 class="sub-sec">${esc(g.name)}</h3>` : ''}<ul class="ing">${g.items.map(it => `<li><span class="q">${esc(amount(it, scale))}</span><span>${esc(it.name)}${it.prep ? `<span class="muted">, ${esc(it.prep)}</span>` : ''}</span></li>`).join('')}</ul>`).join('')}
@@ -982,6 +988,16 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(() => { if (document.visibilityState === 'visible' && cfg() && !Live.joined) refresh(); }, 15000);   // live sync replaces polling when connected
 setInterval(() => { if (document.visibilityState === 'visible' && cfg() && Live.joined) refresh(); }, 120000);
+/* iOS keyboard: lift the add bar and the usual chips above it. */
+if (window.visualViewport) {
+  const kb = () => {
+    const vv = window.visualViewport;
+    const gap = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    document.documentElement.style.setProperty('--kb', gap + 'px');
+  };
+  visualViewport.addEventListener('resize', kb); visualViewport.addEventListener('scroll', kb); kb();
+}
+
 /* Updates: check for a new version whenever the app comes to the front; when one takes over, reload once. */
 function watchUpdates(reg) {
   const had = !!navigator.serviceWorker.controller;

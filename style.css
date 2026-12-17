@@ -416,3 +416,7 @@ textarea.code { border: 0; border-radius: 14px; }
 /* 2.0: next step clamps cleanly; add-field actions on one line on the phone */
 .next-up { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .next-up p { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* iOS keyboard: bars sit right above it (--kb set from visualViewport) */
+.addbar { bottom: var(--kb, 0px); }
+.usuals { bottom: calc(68px + env(safe-area-inset-bottom) + var(--kb, 0px)); }

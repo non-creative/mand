@@ -2,7 +2,12 @@
 
 **What it is:** a shopping-list PWA (“mand” = basket). Mise sends a recipe's shopping list to it; in the supermarket the list is grouped in the store's walking order, and ticking an item removes it from the database (with Undo). Works away from home and offline.
 
-Version **1.5** · 17 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+Version **1.5.1** · 17 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+
+## What's new in 1.5.1 — fixes
+- **+ button:** tapping + with an empty field now puts the cursor in the field instead of doing nothing. Tapping + while typing keeps the keyboard open (no blur, so iOS doesn't shift the page under your finger and lose the tap). The add bar and usual chips sit right above the iOS keyboard (`--kb`, from `visualViewport`), so they're never behind it and taps land where they look.
+- **Not found survives a refresh:** the list fetch didn't load `missing`, so not-found items jumped back onto the list on the next refresh or sync. It now loads it, and falls back with a “run the setup SQL” note if the column doesn't exist yet. Tested against a PostgREST stand-in that honours `select=`.
+- **Links** in recipes open only http/https (`safeUrl`). Service-worker cache is `mand-v8`.
 
 ## What's new in 1.5 — fresh look (2.0 design, shared with Mise)
 - Same base as Mise 1.7 (cool neutral page, white surfaces, no outlines, no gradients, rounded titles, sentence case, pill controls, translucent bars). **Mand's colour is Delft blue** (`--brand #2453D6`; `#6B95FF` in dark mode).
