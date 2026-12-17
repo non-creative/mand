@@ -7,6 +7,7 @@ Version **1.5** · 17 Dec 2026 · Live (once published): **https://nikhilkunnath
 ## What's new in 1.5 — fresh look (2.0 design, shared with Mise)
 - Same base as Mise 1.7 (cool neutral page, white surfaces, no outlines, no gradients, rounded titles, sentence case, pill controls, translucent bars). **Mand's colour is Delft blue** (`--brand #2453D6`; `#6B95FF` in dark mode).
 - Each aisle is now a heading (blue number, name, count, store zone) above its items grouped on one rounded white surface with inset separators. Ticks, Shop progress, Not found and Bought today follow the same style. The add bar is a pill field with a round + button.
+- **Updates reach the iPhone right away:** the service worker fetches app files with `cache: 'no-cache'` (GitHub Pages sends `max-age=600`, which kept old files for 10 minutes) and installs with `cache: 'reload'`. The page registers it with `updateViaCache: 'none'`, checks for a new version whenever the app comes to the front, and reloads once when the new version takes over (`watchUpdates`).
 - The CSS is a “2.0 design” block at the end of `style.css`. Service-worker cache is `mand-v6`.
 
 ## What's new in 1.4 — Not found

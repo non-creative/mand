@@ -982,5 +982,12 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(() => { if (document.visibilityState === 'visible' && cfg() && !Live.joined) refresh(); }, 15000);   // live sync replaces polling when connected
 setInterval(() => { if (document.visibilityState === 'visible' && cfg() && Live.joined) refresh(); }, 120000);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* Updates: check for a new version whenever the app comes to the front; when one takes over, reload once. */
+function watchUpdates(reg) {
+  const had = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(watchUpdates).catch(() => {});
 start();
