@@ -63,3 +63,6 @@ create policy mand_recipes_own_list on public.mand_recipes
 
 revoke all on public.mand_recipes from anon, authenticated;
 grant select, insert, update, delete on public.mand_recipes to anon, authenticated;
+
+-- 1.4: “Not found” — the item leaves the list but is kept to buy somewhere else (synced between phones).
+alter table public.mand_items add column if not exists missing boolean not null default false;

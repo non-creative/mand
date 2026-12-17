@@ -2,7 +2,12 @@
 
 **What it is:** a shopping-list PWA (“mand” = basket). Mise sends a recipe's shopping list to it; in the supermarket the list is grouped in the store's walking order, and ticking an item removes it from the database (with Undo). Works away from home and offline.
 
-Version **1.3** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+Version **1.4** · 16 Dec 2026 · Live (once published): **https://nikhilkunnath.online/mand/** · Source: this folder (git repo, GitHub `non-creative/mand`, GitHub Pages from `main` /root)
+
+## What's new in 1.4 — Not found
+- Swipe an item left → **Not found** (next to Edit). It leaves the list and goes to a **Not found** section at the bottom (count, Put back, Clear). It's synced between phones through the new column `mand_items.missing`, so **run the setup SQL again** (Settings → Database setup; it only adds the column). Without the column Mand says so instead of failing silently.
+- Tapping **Done** in Shop mode with items left asks “N things left”. **Not found** moves them all there so the trip ends with a clear list; **Keep on the list** leaves them.
+- Clear removes the not-found items (5 s Undo, not counted as bought). Sending the same item again from Mise puts it back on the list (`missing = false`, in both Mise senders). Service-worker cache is `mand-v5`.
 
 ## What's new in 1.3
 - **Repeats merged:** the same item from several recipes shows as one line (“onion · from 2 recipes”). Names are matched loosely (case, plurals). Amounts add up when the unit matches; otherwise they're shown side by side (“1 head + 3 cloves”). `mergeItems()`. Ticking the line removes every row behind it.

@@ -237,11 +237,13 @@ a.icon-btn { color: inherit; }
 .store-row .sn { color: var(--text); }
 
 /* 1.3: merged rows, counts, swipe to edit, mini timer, calmer cook */
-.aisle h2 .cnt { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--line); font-size: 11.5px; letter-spacing: 0; color: var(--muted); }
+.aisle h2 .cnt, .missing h2 .cnt { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; border: 1px solid var(--line); font-size: 11.5px; letter-spacing: 0; color: var(--muted); }
 .aisle li { position: relative; padding: 0; display: block; }
 .aisle li .row-in { display: flex; align-items: center; gap: 14px; padding: 13px 0; min-height: 60px; background: var(--bg); position: relative; z-index: 1; transition: transform .18s ease-out; }
-.aisle li.open .row-in { transform: translateX(-88px); }
-.aisle li .row-edit { position: absolute; right: 0; top: 0; bottom: 0; width: 84px; background: var(--soft); color: var(--text); font-weight: 650; font-size: 15px; }
+.aisle li.open .row-in { transform: translateX(-176px); }
+.aisle li .row-acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; }
+.aisle li .row-acts button { width: 88px; color: var(--text); font-weight: 650; font-size: 14.5px; background: var(--soft); }
+.aisle li .row-acts [data-miss] { background: var(--line); }
 .aisle li.done .row-in .tick { background: var(--ok); border-color: var(--ok); }
 .aisle li.done .row-in .tick::after { content: ""; width: 6px; height: 12px; border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: translateY(-1px) rotate(45deg); }
 .aisle li.done .row-in .grow { text-decoration: line-through; color: var(--muted); }
@@ -286,3 +288,12 @@ body.has-island .cook { padding-top: calc(env(safe-area-inset-top) + 52px); }
 #island .isl-main b { white-space: nowrap; }
 .fld-row .fld:last-child { flex: 0 0 112px; }
 .fld input, .fld select { width: 100%; min-width: 0; box-sizing: border-box; }
+
+/* 1.4: not found */
+.missing { margin-top: 26px; }
+.missing h2 { display: flex; align-items: center; gap: 8px; font-size: 12.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 4px; }
+.missing h2 .link { margin-left: auto; text-transform: none; letter-spacing: 0; font-size: 14.5px; font-weight: 600; color: var(--brand); background: none; padding: 6px 0; }
+.missing ul { list-style: none; margin: 0; padding: 0; }
+.missing li { display: flex; align-items: center; gap: 10px; min-height: 52px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.missing .grow { flex: 1; }
+.missing .put { font-size: 14px; font-weight: 600; color: var(--brand); background: none; padding: 8px 0; }

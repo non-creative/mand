@@ -118,7 +118,11 @@ async function db(method, path, body) {
   });
   if (r.status === 404) { const e = new Error('A Mand table is missing. Run the latest setup SQL in Supabase (Settings → Database setup).'); e.missing = true; throw e; }
   if (r.status === 401 || r.status === 403) throw new Error('Supabase refused the request. Check the project URL and anon key.');
-  if (!r.ok) throw new Error(`Supabase error ${r.status}`);
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    if (r.status === 400 && /PGRST204|missing/.test(txt)) { const e = new Error('To use “Not found”, run the latest setup SQL in Supabase (Settings → Database setup).'); e.needSql = true; throw e; }
+    throw new Error(`Supabase error ${r.status}`);
+  }
   const t = await r.text();
   return t ? JSON.parse(t) : null;
 }
@@ -140,7 +144,10 @@ const Q = {
         if (op.t === 'rdel') await db('DELETE', `mand_recipes?mise_id=eq.${encodeURIComponent(op.id)}`);
         if (op.t === 'upd') await db('PATCH', `mand_items?id=eq.${encodeURIComponent(op.id)}`, op.patch);
         Live.ping();
-      } catch (e) { if (!navigator.onLine || /Failed to fetch|NetworkError|Load failed/.test(e.message)) return; }   // keep for later
+      } catch (e) {
+        if (!navigator.onLine || /Failed to fetch|NetworkError|Load failed/.test(e.message)) return;   // keep for later
+        if (e.needSql) { S.error = e.message; render(); }
+      }
       q = Q.load(); q.shift(); Q.save(q);
     } } finally { Q.busy = null; done(); }
     if (Q.again) { Q.again = false; return Q.flush(); }
@@ -312,7 +319,8 @@ function bindHeader() {
 function render() {
   if (view() !== 'list') return;
   const sid = store(), order = orderFor(sid), dutch = nl(), byRecipe = pref('group', 'aisle') === 'recipe', shop = document.body.classList.contains('shopmode');
-  const items = mergeItems(S.items.filter(i => !S.pending.has(i.id)));
+  const items = mergeItems(S.items.filter(i => !S.pending.has(i.id) && !i.missing));
+  const missing = mergeItems(S.items.filter(i => !S.pending.has(i.id) && i.missing));
   let groups;
   if (byRecipe) {
     const map = new Map();
@@ -330,7 +338,7 @@ function render() {
     const from = i.recipes.length > 1 ? `from ${i.recipes.length} recipes` : byRecipe ? '' : i.recipes[0] || '';
     const sub = [dutch && i.name_nl && i.name_nl.toLowerCase() !== i.name.toLowerCase() ? i.name : '', from].filter(Boolean).join(' · ');
     return `<li data-ids="${esc(i.ids.join(','))}" role="checkbox" aria-checked="false" tabindex="0">
-      <button class="row-edit" data-edit="${esc(i.ids.join(','))}" tabindex="-1">Edit</button>
+      <div class="row-acts"><button data-miss="${esc(i.ids.join(','))}" tabindex="-1">Not found</button><button data-edit="${esc(i.ids.join(','))}" tabindex="-1">Edit</button></div>
       <div class="row-in"><span class="tick"></span>
       <div class="grow"><div class="name">${amt ? `<b>${i.estimated ? '≈ ' : ''}${esc(amt)}</b> ` : ''}${esc(main)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div></div></li>`; };
   $app.innerHTML = `${header('list')}
@@ -348,6 +356,9 @@ function render() {
         <ul>${l.map(row).join('')}</ul>
       </section>`).join('')
     : `<div class="empty"><div class="empty-mark">${ICON.check}</div><b>All done</b><p class="muted">Send a recipe's list from Mise, or add things below.</p></div>`}
+    ${missing.length && !shop ? `<section class="missing"><h2><span class="al">Not found</span><span class="cnt">${missing.length}</span><button class="link" id="clearmiss">Clear</button></h2>
+      <ul>${missing.map(i => `<li><span class="grow">${i.parts.map(p => amount(p)).filter(Boolean).join(' + ') ? `<b>${esc(i.parts.map(p => amount(p)).filter(Boolean).join(' + '))}</b> ` : ''}${esc(dutch && i.name_nl ? i.name_nl : i.name)}</span>
+        <button class="put" data-back="${esc(i.ids.join(','))}">Put back</button></li>`).join('')}</ul></section>` : ''}
     ${bought.length && !shop ? `<details class="bought"><summary>Bought today (${bought.length})</summary>
       <ul>${bought.map((b, i) => `<li data-b="${i}"><span class="grow">${amount(b) ? `<b>${esc(amount(b))}</b> ` : ''}${esc(dutch && b.name_nl ? b.name_nl : b.name)}</span><span class="put">Put back</span></li>`).join('')}</ul></details>` : ''}
     ${shop ? '' : `<div class="usuals" id="usuals" hidden></div>
@@ -372,6 +383,7 @@ function render() {
   $app.querySelectorAll('.aisle li').forEach(li => {
     li.onclick = e => {
       if (e.target.closest('[data-edit]')) return editItem(li.dataset.ids.split(','));
+      if (e.target.closest('[data-miss]')) return setMissing(li.dataset.ids.split(','), true);
       if (li._swiped) { li._swiped = false; return; }
       if (li.classList.contains('open')) return li.classList.remove('open');
       tick(li);
@@ -381,12 +393,45 @@ function render() {
     swipeRow(li);
   });
   $app.querySelectorAll('[data-b]').forEach(li => li.onclick = () => putBack(+li.dataset.b));
+  $app.querySelectorAll('[data-back]').forEach(b => b.onclick = () => setMissing(b.dataset.back.split(','), false));
+  document.getElementById('clearmiss')?.addEventListener('click', clearMissing);
+}
+
+/* Not found: the item leaves the list (so the trip can be finished) but stays in “Not found” to get elsewhere. */
+function setMissing(ids, on, quiet) {
+  const list = S.items.filter(i => ids.includes(i.id)); if (!list.length) return;
+  for (const i of list) {
+    i.missing = on;
+    if (!i.id.startsWith('local-')) Q.push({ t: 'upd', id: i.id, patch: { missing: on } });
+  }
+  setPref('cache', S.items);
+  Q.flush().then(() => setOffline(!navigator.onLine));
+  render();
+  const n = list[0].name_nl && nl() ? list[0].name_nl : list[0].name;
+  if (!quiet) toast(on ? `Not found: ${n}` : `Back on the list: ${n}`, 4000, on ? { label: 'Undo', run: () => setMissing(ids, false, true) } : null);
+}
+function clearMissing() {
+  const ids = S.items.filter(i => i.missing && !S.pending.has(i.id)).map(i => i.id); if (!ids.length) return;
+  for (const id of ids) S.pending.set(id, setTimeout(() => commitDelete(id, true), 5000));
+  render();
+  toast(`Cleared ${ids.length} not found`, 5000, { label: 'Undo', run: () => { for (const id of ids) { clearTimeout(S.pending.get(id)); S.pending.delete(id); } render(); } });
 }
 
 /* Shopping mode: bigger rows, nothing else on screen, screen stays on, progress at the bottom. */
 let wake = null;
 async function toggleShop() {
   const on = !document.body.classList.contains('shopmode');
+  const left = S.items.filter(i => !S.pending.has(i.id) && !i.missing), nLeft = mergeItems(left).length;
+  if (!on && left.length) {
+    const t = document.getElementById('toast'); if (t) t.hidden = true;
+    const v = await new Promise(res => sheet(`${nLeft} ${nLeft === 1 ? 'thing' : 'things'} left`, `
+      <p class="muted" style="margin:0 0 16px">Didn't find ${nLeft === 1 ? 'it' : 'them'} here? Move ${nLeft === 1 ? 'it' : 'them'} to Not found to finish the trip — ${nLeft === 1 ? 'it stays' : 'they stay'} there to buy somewhere else.</p>
+      <div class="row"><button class="btn ghost" data-v="keep">Keep on the list</button><button class="btn primary" data-v="miss">Not found</button></div>`,
+      (w, close) => { w.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { close(); res(b.dataset.v); } });
+        w.querySelector('[data-close]').addEventListener('click', () => res(null)); }));
+    if (!v) return;
+    if (v === 'miss') setMissing(left.map(i => i.id), true, true);
+  }
   document.body.classList.toggle('shopmode', on);
   if (on) S.trip = [];
   else learnOrder(store(), S.trip || []);
@@ -426,12 +471,12 @@ function swipeRow(li) {
     const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
     if (horiz === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) horiz = Math.abs(mx) > Math.abs(my);
     if (!horiz) return;
-    dx = Math.max(-110, Math.min(0, mx + (li.classList.contains('open') ? -88 : 0)));
+    dx = Math.max(-200, Math.min(0, mx + (li.classList.contains('open') ? -176 : 0)));
     inner.style.transform = `translateX(${dx}px)`;
   }, { passive: true });
   li.addEventListener('touchend', () => {
     inner.style.transition = ''; inner.style.transform = '';
-    if (horiz) { li._swiped = true; $app.querySelectorAll('.aisle li.open').forEach(o => o !== li && o.classList.remove('open')); li.classList.toggle('open', dx < -44); }
+    if (horiz) { li._swiped = true; $app.querySelectorAll('.aisle li.open').forEach(o => o !== li && o.classList.remove('open')); li.classList.toggle('open', dx < -60); }
     x0 = null;
   });
 }
@@ -494,12 +539,12 @@ function tick(li) {
   setTimeout(render, 650);
   toast(`Bought ${item.name_nl && nl() ? item.name_nl : item.name}`, 5000, { label: 'Undo', run: () => { for (const id of ids) { clearTimeout(S.pending.get(id)); S.pending.delete(id); } render(); } });
 }
-function commitDelete(id) {
+function commitDelete(id, notBought) {
   S.pending.delete(id);
   const item = S.items.find(i => i.id === id);
   S.items = S.items.filter(i => i.id !== id);
   setPref('cache', S.items);
-  if (item) {
+  if (item && !notBought) {
     const { name, name_nl, qty, unit, aisle, recipe, estimated } = item;
     setPref('bought', [{ name, name_nl, qty, unit, aisle, recipe, estimated, day: today() }, ...pref('bought', []).filter(b => b.day === today())].slice(0, 100));
     learn(item);
@@ -513,7 +558,7 @@ function commitDelete(id) {
   Q.flush().then(() => setOffline(!navigator.onLine));
   if (!document.querySelector('.sheet-wrap') && document.activeElement?.id !== 'addname') render();
 }
-window.addEventListener('pagehide', () => { for (const [id, t] of S.pending) { clearTimeout(t); commitDelete(id); } });
+window.addEventListener('pagehide', () => { for (const [id, t] of S.pending) { clearTimeout(t); commitDelete(id, S.items.find(i => i.id === id)?.missing); } });
 
 function putBack(i) {
   const list = pref('bought', []).filter(b => b.day === today());
